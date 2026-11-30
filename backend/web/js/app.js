@@ -104,6 +104,7 @@ async function renderCurrentTab() {
     openLogWorkoutModal,
     openWatchCardModal,
     openStrengthSessionModal,
+    openHealthCheckinModal,
   };
   if (currentTab === "today") return renderToday(root, dash, ctx);
   if (currentTab === "plan") return renderPlan(root, dash, ctx);
@@ -126,10 +127,29 @@ export function openLogWorkoutModal(presetWorkout = null) {
   const defDate = presetWorkout?.scheduled_date || todayISO();
   const defName = presetWorkout?.title || "Afternoon Run";
 
+  const quickPresets = [
+    { key: "padel60", label: "🎾 Padel 60m", sport: "padel", name: "Padel Match (60m)", dist: 0, dur: 60, rpe: 6, indoor: false },
+    { key: "padel90", label: "🎾 Padel 90m", sport: "padel", name: "Padel Match (90m)", dist: 0, dur: 90, rpe: 7, indoor: false },
+    { key: "easy5k", label: "🏃 Easy 5K", sport: "running", name: "Easy 5K Run", dist: 5.0, dur: 30, rpe: 4, indoor: false },
+    { key: "tread30", label: "🎚 Treadmill 30m", sport: "running", name: "Treadmill 30m Run", dist: 5.0, dur: 30, rpe: 5, indoor: true },
+    { key: "gym45", label: "🏋️ Gym 45m", sport: "strength", name: "Gym Strength Session", dist: 0, dur: 45, rpe: 6, indoor: true },
+  ];
+  const presetHtml = !presetWorkout
+    ? `
+      <div>
+        <div class="kpi-label" style="margin-bottom:6px;">Quick Presets</div>
+        <div class="weekday-chips">
+          ${quickPresets.map((pr) => `<button type="button" class="chip-toggle btn-wo-preset" data-preset="${pr.key}">${pr.label}</button>`).join("")}
+        </div>
+      </div>
+    `
+    : "";
+
   openModal(
     presetWorkout ? `Log Run · ${presetWorkout.title}` : "Log Running or Cross-Sport Session",
     `
     <form id="log-activity-form" class="stack-form">
+      ${presetHtml}
       <div class="form-row">
         <label class="field">
           <span>Sport</span>
@@ -141,6 +161,7 @@ export function openLogWorkoutModal(presetWorkout = null) {
             <option value="strength">Strength / Gym</option>
             <option value="hiit">HIIT</option>
             <option value="swimming">Swimming</option>
+            <option value="walking">Walking</option>
           </select>
         </label>
         <label class="field">
@@ -162,6 +183,7 @@ export function openLogWorkoutModal(presetWorkout = null) {
           <input type="number" name="duration_min" step="0.5" min="1" value="${defDur}" required />
         </label>
       </div>
+      <div class="muted num" id="log-pace-preview" style="font-size:12px;margin-top:-6px;"></div>
       <div class="form-row">
         <label class="field">
           <span>Average HR (bpm, optional)</span>
@@ -185,10 +207,14 @@ export function openLogWorkoutModal(presetWorkout = null) {
           </select>
         </label>
         <label class="field">
-          <span>Running Shoe</span>
-          <select name="shoe_id">${shoeOpts}</select>
+          <span>Leg Soreness (0–5, optional)</span>
+          <input type="number" name="soreness_score" min="0" max="5" placeholder="0 Fresh – 5 Heavy" />
         </label>
       </div>
+      <label class="field">
+        <span>Running Shoe</span>
+        <select name="shoe_id">${shoeOpts}</select>
+      </label>
       <label class="field-check">
         <input type="checkbox" name="is_indoor" ${presetWorkout?.treadmill_mode ? "checked" : ""} />
         <span>Indoor / Treadmill session</span>
@@ -201,9 +227,45 @@ export function openLogWorkoutModal(presetWorkout = null) {
     </form>
     `,
     (box) => {
-      box.querySelector("#log-activity-form").addEventListener("submit", async (e) => {
+      const form = box.querySelector("#log-activity-form");
+      const paceEl = box.querySelector("#log-pace-preview");
+      const updatePacePreview = () => {
+        const sport = form.sport_type.value;
+        const dist = Number(form.distance_km.value || 0);
+        const dur = Number(form.duration_min.value || 0);
+        if (sport === "running" && dist > 0 && dur > 0) {
+          paceEl.textContent = `Est. Pace: ${fmtPace((dur * 60) / dist)}`;
+          paceEl.classList.remove("hidden");
+        } else {
+          paceEl.textContent = "";
+          paceEl.classList.add("hidden");
+        }
+      };
+      form.sport_type.addEventListener("change", updatePacePreview);
+      form.distance_km.addEventListener("input", updatePacePreview);
+      form.duration_min.addEventListener("input", updatePacePreview);
+      updatePacePreview();
+
+      const byKey = new Map(quickPresets.map((p) => [p.key, p]));
+      box.querySelectorAll(".btn-wo-preset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const pr = byKey.get(btn.dataset.preset);
+          if (!pr) return;
+          box.querySelectorAll(".btn-wo-preset").forEach((b) => b.classList.toggle("active", b === btn));
+          form.sport_type.value = pr.sport;
+          form.name.value = pr.name;
+          form.distance_km.value = String(pr.dist);
+          form.duration_min.value = String(pr.dur);
+          form.rpe.value = String(pr.rpe);
+          form.is_indoor.checked = pr.indoor;
+          updatePacePreview();
+        });
+      });
+
+      form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const rawSore = String(fd.get("soreness_score") ?? "").trim();
         try {
           await api.createActivity({
             sport_type: fd.get("sport_type"),
@@ -213,12 +275,14 @@ export function openLogWorkoutModal(presetWorkout = null) {
             duration_min: Number(fd.get("duration_min") || 1),
             avg_hr: fd.get("avg_hr") ? Number(fd.get("avg_hr")) : null,
             rpe: fd.get("rpe") ? Number(fd.get("rpe")) : null,
+            soreness_score: rawSore !== "" ? Number(rawSore) : null,
             feel: fd.get("feel") || null,
             shoe_id: fd.get("shoe_id") || null,
             matched_workout_id: presetWorkout?.id || null,
             is_indoor: fd.get("is_indoor") === "on",
             notes: fd.get("notes") || "",
           });
+          state.activities = null;
           closeModal();
           showToast("Activity logged & plan evaluated");
           await refreshDashboard();
@@ -550,6 +614,148 @@ export async function openStrengthSessionModal(workoutId, initialEquipment = nul
           closeModal();
           const volTxt = res.total_volume_kg > 0 ? ` · ${Math.round(useLbs ? res.total_volume_kg * 2.20462 : res.total_volume_kg)} ${wtUnit} volume` : "";
           showToast(`Saved ${res.completed_sets} sets${volTxt}!`);
+          await refreshDashboard();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+  );
+}
+
+export async function openHealthCheckinModal(targetDate = todayISO()) {
+  let checkin = { date: targetDate };
+  try {
+    const res = await api.getHealthCheckin(targetDate);
+    checkin = res.checkin || checkin;
+  } catch {
+    // Use clean defaults if offline/first check-in
+  }
+
+  let selectedSoreness = checkin.soreness_score ?? null;
+  let selectedEnergy = checkin.energy_score ?? null;
+  const soreLabels = ["0 Fresh", "1 Light", "2 Mild", "3 Moderate", "4 Sore", "5 Heavy"];
+  const energyLabels = ["1 Drained", "2 Low", "3 Normal", "4 Good", "5 Charged"];
+
+  openModal(
+    "Morning Health & Biometric Check-In",
+    `
+    <form id="health-checkin-form" class="stack-form">
+      <label class="field">
+        <span>Date</span>
+        <input type="date" name="date" id="hc-date" value="${esc(checkin.date || targetDate)}" required />
+      </label>
+      <div>
+        <div class="kpi-label" style="margin-bottom:6px;">Leg Soreness (0 Fresh – 5 Very Sore)</div>
+        <div class="weekday-chips" id="hc-soreness-chips">
+          ${soreLabels.map((lbl, idx) => `<button type="button" class="chip-toggle ${selectedSoreness === idx ? "active" : ""}" data-sore="${idx}">${lbl}</button>`).join("")}
+        </div>
+      </div>
+      <div>
+        <div class="kpi-label" style="margin-bottom:6px;">Morning Energy (1 Drained – 5 Charged)</div>
+        <div class="weekday-chips" id="hc-energy-chips">
+          ${energyLabels.map((lbl, idx) => `<button type="button" class="chip-toggle ${selectedEnergy === idx + 1 ? "active" : ""}" data-energy="${idx + 1}">${lbl}</button>`).join("")}
+        </div>
+      </div>
+      <div class="kpi-label" style="margin-top:4px;">Optional Biometrics (Encrypted at Rest)</div>
+      <div class="form-row">
+        <label class="field">
+          <span>HRV SDNN (ms)</span>
+          <input type="number" name="hrv_ms" step="0.1" min="5" max="300" value="${checkin.hrv_ms ?? ""}" placeholder="e.g. 68" />
+        </label>
+        <label class="field">
+          <span>Resting HR (bpm)</span>
+          <input type="number" name="resting_hr" step="0.5" min="25" max="140" value="${checkin.resting_hr ?? ""}" placeholder="e.g. 52" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>Sleep (hours)</span>
+          <input type="number" name="sleep_hours" step="0.1" min="0" max="24" value="${checkin.sleep_hours ?? ""}" placeholder="e.g. 7.5" />
+        </label>
+        <label class="field">
+          <span>Body Weight (kg)</span>
+          <input type="number" name="body_weight_kg" step="0.1" min="25" max="250" value="${checkin.body_weight_kg ?? ""}" placeholder="e.g. 72.5" />
+        </label>
+      </div>
+      <label class="field">
+        <span>VO2 Max (ml/kg/min, optional)</span>
+        <input type="number" name="vo2_max" step="0.1" min="15" max="95" value="${checkin.vo2_max ?? ""}" placeholder="e.g. 48.5" />
+      </label>
+      <label class="field">
+        <span>Notes</span>
+        <textarea name="notes" rows="2" placeholder="Calves tight after padel, slept deeply...">${esc(checkin.notes || "")}</textarea>
+      </label>
+      <button type="submit" class="btn btn-primary btn-full">Save Check-In &amp; Update Readiness</button>
+    </form>
+    `,
+    (box) => {
+      const form = box.querySelector("#health-checkin-form");
+      const refreshChipUI = () => {
+        box.querySelectorAll("#hc-soreness-chips .chip-toggle").forEach((b) => {
+          b.classList.toggle("active", selectedSoreness === Number(b.dataset.sore));
+        });
+        box.querySelectorAll("#hc-energy-chips .chip-toggle").forEach((b) => {
+          b.classList.toggle("active", selectedEnergy === Number(b.dataset.energy));
+        });
+      };
+
+      box.querySelectorAll("#hc-soreness-chips .chip-toggle").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = Number(btn.dataset.sore);
+          selectedSoreness = selectedSoreness === val ? null : val;
+          refreshChipUI();
+        });
+      });
+
+      box.querySelectorAll("#hc-energy-chips .chip-toggle").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = Number(btn.dataset.energy);
+          selectedEnergy = selectedEnergy === val ? null : val;
+          refreshChipUI();
+        });
+      });
+
+      box.querySelector("#hc-date").addEventListener("change", async (e) => {
+        try {
+          const res = await api.getHealthCheckin(e.target.value);
+          const c = res.checkin || {};
+          form.hrv_ms.value = c.hrv_ms ?? "";
+          form.resting_hr.value = c.resting_hr ?? "";
+          form.sleep_hours.value = c.sleep_hours ?? "";
+          form.body_weight_kg.value = c.body_weight_kg ?? "";
+          form.vo2_max.value = c.vo2_max ?? "";
+          form.notes.value = c.notes || "";
+          selectedSoreness = c.soreness_score ?? null;
+          selectedEnergy = c.energy_score ?? null;
+          refreshChipUI();
+        } catch {
+          // Ignore transient lookup issue on date switch
+        }
+      });
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const numOrNull = (key) => {
+          const raw = String(fd.get(key) ?? "").trim();
+          return raw !== "" ? Number(raw) : null;
+        };
+        try {
+          const res = await api.saveHealthCheckin({
+            date: String(fd.get("date") || targetDate),
+            hrv_ms: numOrNull("hrv_ms"),
+            resting_hr: numOrNull("resting_hr"),
+            sleep_hours: numOrNull("sleep_hours"),
+            body_weight_kg: numOrNull("body_weight_kg"),
+            vo2_max: numOrNull("vo2_max"),
+            soreness_score: selectedSoreness,
+            energy_score: selectedEnergy,
+            notes: String(fd.get("notes") || ""),
+          });
+          closeModal();
+          const score = Math.round(res.readiness?.readiness_score ?? 80);
+          showToast(`Check-in saved · Readiness ${score}/100`);
           await refreshDashboard();
         } catch (err) {
           showToast(err.message);

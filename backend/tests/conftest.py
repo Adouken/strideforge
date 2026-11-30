@@ -25,6 +25,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("API_TOKEN", "stride-test-token")
     monkeypatch.setenv("SESSION_SECRET", "stride-test-session-secret")
     monkeypatch.setenv("HEALTH_ENCRYPTION_KEY", "stride-test-vault-key-32")
+    monkeypatch.setenv("DISABLE_BACKGROUND_SYNC", "1")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "")
 

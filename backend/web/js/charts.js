@@ -135,17 +135,54 @@ export function renderSplitsBarHTML(splits) {
         .map((s) => {
           const p = Number(s.pace_sec_km || maxP);
           const pct = maxP === minP ? 75 : 45 + ((maxP - p) / (maxP - minP)) * 55;
+          const lbl = s.label || `Km ${s.split}`;
+          const hrTag = s.avg_hr ? `<span class="muted num" style="width:52px;text-align:right;">${Math.round(s.avg_hr)} bpm</span>` : "";
           return `
             <div style="display:flex;align-items:center;gap:8px;font-size:11px;">
-              <span class="muted num" style="width:36px;">Km ${s.split}</span>
+              <span class="muted num" style="min-width:68px;max-width:90px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(lbl)}">${esc(lbl)}</span>
               <div class="progress-track" style="flex:1;height:6px;">
                 <div class="progress-fill" style="width:${pct.toFixed(0)}%;background:var(--emerald);"></div>
               </div>
-              <span class="num" style="width:68px;text-align:right;">${esc(fmtPace(p))}</span>
+              ${hrTag}
+              <span class="num" style="width:66px;text-align:right;">${esc(fmtPace(p))}</span>
             </div>
           `;
         })
         .join("")}
+    </div>
+  `;
+}
+
+export function renderHRSeriesSVG(hrSeries, avgHr = null, maxHr = null) {
+  if (!Array.isArray(hrSeries) || hrSeries.length < 3) return "";
+  const vals = hrSeries.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0);
+  if (vals.length < 3) return "";
+  const W = 420;
+  const H = 105;
+  const padX = 8;
+  const padY = 12;
+  const plotH = H - padY * 2 - 14;
+  const minV = Math.min(...vals);
+  const maxV = Math.max(...vals);
+  const span = Math.max(10, maxV - minV);
+  const pts = vals
+    .map((v, i) => {
+      const x = padX + (i / (vals.length - 1)) * (W - padX * 2);
+      const y = padY + (1 - (v - minV) / span) * plotH;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  const avgDisp = avgHr ? Math.round(avgHr) : Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+  const maxDisp = maxHr ? Math.round(maxHr) : Math.round(maxV);
+  return `
+    <div style="margin-top:6px;">
+      <div class="kpi-label" style="margin-bottom:4px;">Heart Rate Profile</div>
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:105px;display:block;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:10px;">
+        <polyline fill="none" stroke="#EF4444" stroke-width="2" stroke-linejoin="round" points="${pts}" />
+        <text x="${padX}" y="${H - 4}" fill="#94A3B8" font-size="10">Min ${Math.round(minV)} bpm</text>
+        <text x="${Math.round(W * 0.4)}" y="${H - 4}" fill="#F87171" font-size="10">Avg ${avgDisp} bpm</text>
+        <text x="${W - padX}" y="${H - 4}" text-anchor="end" fill="#FCA5A5" font-size="10">Max ${maxDisp} bpm</text>
+      </svg>
     </div>
   `;
 }

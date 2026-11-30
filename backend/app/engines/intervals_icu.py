@@ -8,8 +8,8 @@ from typing import Any
 import httpx
 from sqlalchemy.orm import Session
 
-from ..models import AthleteProfile, PlannedWorkout, TrainingPlan, utc_now_iso
-from .importers import ingest_activities_and_metrics, normalize_sport_type
+from ..models import Activity, AthleteProfile, PlannedWorkout, TrainingPlan, utc_now_iso
+from .importers import _downsample_series, ingest_activities_and_metrics, normalize_sport_type
 from .workout_export import workout_to_intervals_dsl
 
 INTERVALS_BASE = "https://intervals.icu/api/v1"
@@ -48,7 +48,7 @@ async def push_planned_workouts_to_intervals(
     aid = (profile.intervals_athlete_id or "0").strip() or "0"
     plan = db.query(TrainingPlan).filter(TrainingPlan.status == "active").first()
     if not plan:
-        return {"pushed": 0, "skipped_deleted": 0, "configured": True}
+        return {"pushed": 0, "skipped_deleted": 0, "stale_deleted": 0, "configured": True}
 
     today = date.today()
     horizon = (today + timedelta(days=max(3, profile.intervals_sync_days))).isoformat()
@@ -95,6 +95,9 @@ async def push_planned_workouts_to_intervals(
     now_iso = utc_now_iso()
     pushed_count = 0
     deleted_count = 0
+    stale_deleted_count = 0
+    active_ext_ids = {f"strideforge-wo-{wo.id}" for wo in upsert_refs}
+    explicit_delete_ids = {str(x) for x in to_delete_ids}
     try:
         if to_upsert:
             resp = await client.post(
@@ -126,13 +129,127 @@ async def push_planned_workouts_to_intervals(
                 wo.intervals_event_id = None
                 deleted_count += 1
 
+        # Remove orphaned StrideForge workouts from archived/reconfigured plans
+        try:
+            ev_resp = await client.get(
+                f"{INTERVALS_BASE}/athlete/{aid}/events",
+                params={"oldest": today_iso, "newest": horizon, "category": "WORKOUT"},
+                auth=_auth(profile.intervals_api_key),
+            )
+            if ev_resp.status_code == 200:
+                for ev in ev_resp.json() or []:
+                    if not isinstance(ev, dict):
+                        continue
+                    ext = str(ev.get("external_id") or "")
+                    ev_id = ev.get("id")
+                    if (
+                        ext.startswith("strideforge-wo-")
+                        and ext not in active_ext_ids
+                        and ev_id is not None
+                        and str(ev_id) not in explicit_delete_ids
+                    ):
+                        s_del = await client.delete(
+                            f"{INTERVALS_BASE}/athlete/{aid}/events/{ev_id}",
+                            auth=_auth(profile.intervals_api_key),
+                        )
+                        if s_del.status_code in {200, 204, 404}:
+                            stale_deleted_count += 1
+        except httpx.HTTPError:
+            pass
+
         profile.last_intervals_sync_at = now_iso
         db.commit()
     finally:
         if owns_client:
             await client.aclose()
 
-    return {"pushed": pushed_count, "skipped_deleted": deleted_count, "configured": True}
+    return {
+        "pushed": pushed_count,
+        "skipped_deleted": deleted_count,
+        "stale_deleted": stale_deleted_count,
+        "configured": True,
+    }
+
+
+def _parse_intervals_splits(raw_intervals: Any) -> list[dict[str, Any]]:
+    """Parse Intervals.icu /intervals or icu_intervals array into normalized workout splits."""
+    if isinstance(raw_intervals, dict):
+        items = raw_intervals.get("icu_intervals") or raw_intervals.get("intervals") or []
+    elif isinstance(raw_intervals, list):
+        items = raw_intervals
+    else:
+        return []
+
+    splits: list[dict[str, Any]] = []
+    work_n = 0
+    rec_n = 0
+    for iv in items:
+        if not isinstance(iv, dict):
+            continue
+        dist = float(iv.get("distance") or 0.0)
+        dur = float(iv.get("moving_time") or iv.get("elapsed_time") or 0.0)
+        if dist < 50.0 or dur <= 0.0:
+            continue
+
+        iv_type = str(iv.get("type") or "").strip().upper()
+        if iv_type == "WORK":
+            work_n += 1
+        elif iv_type == "RECOVERY":
+            rec_n += 1
+
+        raw_label = str(iv.get("label") or "").strip()
+        if raw_label:
+            label = raw_label
+        elif iv_type == "WORK":
+            label = f"Work {work_n}"
+        elif iv_type == "RECOVERY":
+            label = f"Rec {rec_n}"
+        else:
+            label = f"Split {len(splits) + 1}"
+
+        avg_hr_val = iv.get("average_heartrate") or iv.get("avg_hr")
+        splits.append(
+            {
+                "split": len(splits) + 1,
+                "label": label,
+                "type": iv_type,
+                "distance_m": round(dist, 1),
+                "duration_s": round(dur, 1),
+                "pace_sec_km": round(dur / (dist / 1000.0), 1),
+                "avg_hr": round(float(avg_hr_val), 1) if avg_hr_val else None,
+            }
+        )
+    return splits
+
+
+def _parse_intervals_hr_stream(raw_streams: Any) -> list[float]:
+    """Parse Intervals.icu /streams.json heartrate response into downsampled bpm series."""
+    raw_points: list[Any] = []
+    if isinstance(raw_streams, list):
+        for s in raw_streams:
+            if isinstance(s, dict) and str(s.get("type") or "").lower() in {"heartrate", "heart_rate"}:
+                data = s.get("data")
+                if isinstance(data, list):
+                    raw_points = data
+                    break
+    elif isinstance(raw_streams, dict):
+        hr_obj = raw_streams.get("heartrate") or raw_streams.get("heart_rate")
+        if isinstance(hr_obj, list):
+            raw_points = hr_obj
+        elif isinstance(hr_obj, dict) and isinstance(hr_obj.get("data"), list):
+            raw_points = hr_obj["data"]
+
+    vals: list[float] = []
+    for v in raw_points:
+        if v is None:
+            continue
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        if 30.0 <= fv <= 240.0:
+            vals.append(fv)
+    return _downsample_series(vals, max_points=120) if vals else []
 
 
 async def pull_from_intervals(
@@ -141,7 +258,7 @@ async def pull_from_intervals(
     lookback_days: int = 30,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
-    """Pull recent activities & daily wellness (HRV, RHR, sleep) from Intervals.icu."""
+    """Pull recent activities (with splits & HR stream) and daily wellness from Intervals.icu."""
     if not profile.intervals_api_key.strip():
         return {"configured": False, "activities_created": 0}
 
@@ -154,6 +271,8 @@ async def pull_from_intervals(
     if owns_client:
         client = httpx.AsyncClient(timeout=20.0)
 
+    activities: list[dict[str, Any]] = []
+    raw_well: list[Any] = []
     try:
         act_resp = await client.get(
             f"{INTERVALS_BASE}/athlete/{aid}/activities",
@@ -169,45 +288,83 @@ async def pull_from_intervals(
             auth=_auth(profile.intervals_api_key),
         )
         raw_well = well_resp.json() if well_resp.status_code == 200 else []
+
+        detail_fetches = 0
+        for a in raw_acts:
+            if not isinstance(a, dict):
+                continue
+            dur_s = int(round(float(a.get("moving_time") or a.get("elapsed_time") or 0)))
+            dist_m = float(a.get("distance") or 0.0)
+            if dur_s <= 0 and dist_m <= 0:
+                continue
+
+            raw_type = str(a.get("type") or a.get("sport_type") or "Run")
+            sport_type, is_running = normalize_sport_type(raw_type)
+            start_local = str(a.get("start_date_local") or a.get("start_date") or utc_now_iso())
+            local_date = start_local[:10]
+            avg_pace = (dur_s / (dist_m / 1000.0)) if is_running and dist_m > 100 and dur_s > 0 else None
+
+            raw_id = a.get("id")
+            splits = _parse_intervals_splits(a.get("icu_intervals"))
+            existing = (
+                db.query(Activity).filter(Activity.external_uid == f"icu-{raw_id}").first()
+                if raw_id is not None
+                else None
+            )
+            needs_splits = is_running and not splits and (existing is None or existing.splits_json in {"", "[]"})
+            needs_hr = existing is None or existing.hr_series_json in {"", "[]"}
+            hr_series: list[float] = []
+
+            if raw_id is not None and (needs_splits or needs_hr) and detail_fetches < 15:
+                detail_fetches += 1
+                if needs_splits:
+                    try:
+                        iv_resp = await client.get(
+                            f"{INTERVALS_BASE}/activity/{raw_id}/intervals",
+                            auth=_auth(profile.intervals_api_key),
+                        )
+                        if iv_resp.status_code == 200:
+                            splits = _parse_intervals_splits(iv_resp.json())
+                    except httpx.HTTPError:
+                        pass
+                if needs_hr:
+                    try:
+                        st_resp = await client.get(
+                            f"{INTERVALS_BASE}/activity/{raw_id}/streams.json",
+                            params={"types": "heartrate"},
+                            auth=_auth(profile.intervals_api_key),
+                        )
+                        if st_resp.status_code == 200:
+                            hr_series = _parse_intervals_hr_stream(st_resp.json())
+                    except httpx.HTTPError:
+                        pass
+
+            activities.append(
+                {
+                    "external_uid": f"icu-{raw_id}",
+                    "source": "intervals_icu",
+                    "sport_type": sport_type,
+                    "is_running": is_running,
+                    "is_indoor": bool(a.get("trainer")),
+                    "name": a.get("name") or raw_type,
+                    "start_time": start_local,
+                    "local_date": local_date,
+                    "duration_s": dur_s,
+                    "distance_m": round(dist_m, 1),
+                    "avg_pace_sec_km": round(avg_pace, 1) if avg_pace else None,
+                    "avg_hr": a.get("average_heartrate"),
+                    "max_hr": a.get("max_heartrate"),
+                    "active_kcal": a.get("calories"),
+                    "elevation_gain_m": a.get("total_elevation_gain"),
+                    "avg_cadence": a.get("average_cadence"),
+                    "rpe": a.get("icu_rpe") or a.get("perceived_exertion"),
+                    "splits": splits,
+                    "hr_series": hr_series,
+                }
+            )
     finally:
         if owns_client:
             await client.aclose()
-
-    activities: list[dict[str, Any]] = []
-    for a in raw_acts:
-        if not isinstance(a, dict):
-            continue
-        raw_type = str(a.get("type") or a.get("sport_type") or "Run")
-        sport_type, is_running = normalize_sport_type(raw_type)
-        start_local = str(a.get("start_date_local") or a.get("start_date") or utc_now_iso())
-        local_date = start_local[:10]
-        dur_s = int(round(float(a.get("moving_time") or a.get("elapsed_time") or 0)))
-        dist_m = float(a.get("distance") or 0.0)
-        avg_pace = (dur_s / (dist_m / 1000.0)) if is_running and dist_m > 100 and dur_s > 0 else None
-
-        activities.append(
-            {
-                "external_uid": f"icu-{a.get('id')}",
-                "source": "intervals_icu",
-                "sport_type": sport_type,
-                "is_running": is_running,
-                "is_indoor": bool(a.get("trainer")),
-                "name": a.get("name") or raw_type,
-                "start_time": start_local,
-                "local_date": local_date,
-                "duration_s": dur_s,
-                "distance_m": round(dist_m, 1),
-                "avg_pace_sec_km": round(avg_pace, 1) if avg_pace else None,
-                "avg_hr": a.get("average_heartrate"),
-                "max_hr": a.get("max_heartrate"),
-                "active_kcal": a.get("calories"),
-                "elevation_gain_m": a.get("total_elevation_gain"),
-                "avg_cadence": a.get("average_cadence"),
-                "rpe": a.get("icu_rpe") or a.get("perceived_exertion"),
-                "splits": [],
-                "hr_series": [],
-            }
-        )
 
     daily_metrics: list[dict[str, Any]] = []
     for w in raw_well or []:

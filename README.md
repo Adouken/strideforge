@@ -4,9 +4,9 @@
 
 1. **Unraid Docker Backend (`backend/`)**: FastAPI + SQLite (WAL mode) with 14-day rolling hot backups, deterministic Jack Daniels VDOT & periodisation engines, multi-sport TRIMP/ACWR workload balancing (tracking Running alongside Padel, Gym, Cycling, etc.), HRV/RHR/Sleep readiness scoring, and 1-tap Pace Insights & fatigue guardrails.
 2. **Dark/Light Athletic iPhone PWA (`backend/web/`)**: Responsive desktop & mobile web app served on port `8090` — installable onto your iPhone Home Screen with zero Xcode re-signing.
-3. **Zero-Xcode Apple Watch & Apple Health Bridge**:
-   - **Auto-Sync to Apple Watch:** Bulk-upserts structured interval workouts to free **Intervals.icu**, where **Intervals Companion** or **Watchletic** pushes them via `WorkoutKit` straight into Apple's native **Workout** app on your wrist (plus 1-tap `.FIT` downloads and Watch/Treadmill recipe cards).
-   - **Pull from Apple Health:** Direct **Health Auto Export** REST webhook ingestion, bidirectional **Intervals.icu** sync, streaming Apple Health `export.xml`/`.zip` backfill, `.gpx`/`.fit` uploads, and iOS Shortcuts quick-log.
+3. **100% Free (£0), Zero-Xcode Apple Watch & Apple Health Bridge**:
+   - **Auto-Sync to & from Apple Watch:** Bulk-upserts structured interval workouts to free **Intervals.icu** (and cleans up stale plan workouts), where **Intervals Companion** pushes them via `WorkoutKit` straight into Apple's native **Workout** app — and automatically pulls finished workouts (pace, splits, HR streams, elevation, cadence) & wellness metrics back on a configurable schedule (plus 1-tap `.FIT` downloads and Watch/Treadmill cards).
+   - **Built-In Apple Shortcuts & In-App Check-In (£0):** Native iOS Shortcuts endpoints (`/api/v1/shortcuts/health-sync`, `/api/v1/shortcuts/sync-now`, `/api/v1/shortcuts/log-workout`), in-app morning biometrics/soreness check-in, 1-tap exercise presets (Padel, Easy 5K, Treadmill, Gym), streaming Apple Health `export.xml`/`.zip` backfill, `.gpx`/`.fit` uploads, and optional Health Auto Export webhook support.
 4. **Optional AI Coach**: Deterministic sports-science drives 100% of plans and adaptations; optionally set `GEMINI_API_KEY` or `OPENAI_API_KEY` in `.env` for natural-language post-run debriefs and tweak proposals.
 
 ---
@@ -44,7 +44,7 @@ cd c:\Gemini\strideforge\backend
    - **Path:** Container `/data` → Host `/mnt/user/appdata/strideforge/data`
    - **Variables:**
      - `APP_PASSPHRASE` — Web UI / iPhone PWA login passphrase
-     - `API_TOKEN` — Token for Health Auto Export (`X-API-Key`), Shortcuts, and Scriptable Widget (`Bearer`)
+     - `API_TOKEN` — Token for Apple Shortcuts (`X-API-Key`), Scriptable Widget (`Bearer`), and optional Health Auto Export webhooks
      - `SESSION_SECRET` — random 32+ character string
      - `HEALTH_ENCRYPTION_KEY` — dedicated passphrase/key used to encrypt all personal health, biometric, activity, note, and API key fields at rest (`AES-256-GCM`); both `strideforge.db` and all 14-day rolling backups in `/data/backups/` stay encrypted (falls back to `APP_PASSPHRASE` if unset)
      - *(Optional)* `GEMINI_API_KEY` or `OPENAI_API_KEY` for AI Coach debriefs

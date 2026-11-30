@@ -286,6 +286,16 @@ def evaluate_adaptations(db: Session, profile: AthleteProfile) -> list[Adaptatio
             (a for a in recent_day_acts if a.soreness_score is not None and a.soreness_score >= 4),
             None,
         )
+        recent_readiness = (
+            db.query(DailyReadiness)
+            .filter(DailyReadiness.date >= yday_iso)
+            .order_by(DailyReadiness.date.desc())
+            .all()
+        )
+        high_morning_sore = next(
+            (r for r in recent_readiness if r.soreness_score is not None and r.soreness_score >= 4),
+            None,
+        )
 
         triggered_reasons: list[str] = []
         if latest_r and latest_r.readiness_score < 55.0:
@@ -294,6 +304,10 @@ def evaluate_adaptations(db: Session, profile: AthleteProfile) -> list[Adaptatio
             triggered_reasons.append(f"Acute:Chronic load spike at {latest_r.acwr:.2f}")
         if high_sore:
             triggered_reasons.append(f"High leg soreness ({high_sore.soreness_score}/5) logged on {high_sore.local_date}")
+        elif high_morning_sore:
+            triggered_reasons.append(
+                f"High morning leg soreness ({high_morning_sore.soreness_score}/5) logged on {high_morning_sore.date}"
+            )
         if recent_cross and latest_r and latest_r.cross_sport_load > 35:
             sports = ", ".join(sorted({a.sport_type.title() for a in recent_cross}))
             triggered_reasons.append(f"Heavy cross-sport load ({sports}: {latest_r.cross_sport_load:.0f} load)")
