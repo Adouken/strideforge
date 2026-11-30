@@ -9,8 +9,8 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from ..models import AthleteProfile, PlanLifeEvent, PlanWeek, PlannedWorkout, TrainingPlan, new_id, utc_now_iso
-from .plan_generator import PLAN_TYPE_SPECS, build_workouts_for_week
-from .vdot import format_pace, training_paces
+from .plan_generator import PLAN_TYPE_SPECS, build_workouts_for_week, week_effective_vdot
+from .vdot import format_pace, predict_race_time, training_paces, vdot_from_performance
 
 
 def check_hard_day_adjacency(db: Session, plan_id: str, target_date: str, exclude_ids: set[str]) -> list[str]:
@@ -128,15 +128,22 @@ def reconfigure_plan(
         plan.include_mobility = bool(updates["include_mobility"])
     if updates.get("current_vdot") is not None:
         plan.current_vdot = round(float(updates["current_vdot"]), 2)
+        plan.predicted_race_time_s = predict_race_time(plan.current_vdot, plan.target_distance_m)
         profile.current_vdot = plan.current_vdot
         profile.updated_at = now_iso
+    if updates.get("target_time_s") is not None:
+        plan.target_time_s = int(updates["target_time_s"])
     if updates.get("race_date") is not None:
         plan.race_date = updates["race_date"]
 
     today_iso = date.today().isoformat()
     all_weeks = db.query(PlanWeek).filter(PlanWeek.plan_id == plan.id).order_by(PlanWeek.week_number).all()
     num_weeks = len(all_weeks)
-    paces = training_paces(plan.current_vdot)
+    goal_vdot = (
+        vdot_from_performance(plan.target_distance_m, plan.target_time_s)
+        if plan.target_time_s
+        else plan.current_vdot
+    )
 
     for wk in all_weeks:
         # Preserve past weeks completely; update current/future weeks' uncompleted sessions
@@ -155,7 +162,9 @@ def reconfigure_plan(
             db.delete(wo)
         db.flush()
 
-        rebuilt = build_workouts_for_week(plan, wk, num_weeks, paces, profile.unit_system)
+        eff_vdot = week_effective_vdot(plan.current_vdot, goal_vdot, wk.week_number, num_weeks)
+        wk_paces = training_paces(eff_vdot)
+        rebuilt = build_workouts_for_week(plan, wk, num_weeks, wk_paces, profile.unit_system)
         for wo in rebuilt:
             if wo.scheduled_date >= today_iso:
                 db.add(wo)

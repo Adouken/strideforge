@@ -13,7 +13,7 @@ from ..database import get_db
 from ..engines.baseline import assess_baseline
 from ..engines.intervals_icu import push_planned_workouts_to_intervals
 from ..engines.plan_adjuster import apply_life_event, handle_workout_status, reconfigure_plan, reschedule_workout
-from ..engines.plan_generator import PLAN_TYPE_SPECS, generate_plan_bundle
+from ..engines.plan_generator import PLAN_TYPE_SPECS, compute_goal_summary, generate_plan_bundle
 from ..engines.vdot import training_paces
 from ..engines.workout_export import workout_to_fit_bytes, workout_to_watch_card
 from ..models import PlanLifeEvent, PlannedWorkout, TrainingPlan, new_id, utc_now_iso
@@ -68,7 +68,9 @@ def preview_plan(payload: PlanCreateRequest, db: Session = Depends(get_db)) -> d
         "end_date": plan.end_date,
         "race_date": plan.race_date,
         "baseline_vdot": plan.baseline_vdot,
+        "target_time_s": plan.target_time_s,
         "predicted_race_time_s": plan.predicted_race_time_s,
+        "goal_summary": compute_goal_summary(plan),
         "starting_weekly_km": plan.starting_weekly_km,
         "peak_weekly_km": plan.peak_weekly_km,
         "training_paces": training_paces(plan.current_vdot),

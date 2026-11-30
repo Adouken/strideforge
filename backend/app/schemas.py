@@ -65,6 +65,7 @@ class PlanCreateRequest(BaseModel):
 class PlanReconfigureRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=120)
     race_date: Optional[str] = None
+    target_time_s: Optional[int] = Field(default=None, ge=600, le=43200)
     days_per_week: Optional[int] = Field(default=None, ge=2, le=7)
     available_weekdays: Optional[list[int]] = None
     long_run_weekday: Optional[int] = Field(default=None, ge=0, le=6)

@@ -77,6 +77,26 @@ export function fmtDuration(seconds) {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+export function parseTimeToSeconds(raw) {
+  const txt = String(raw ?? "").trim();
+  if (!txt) return null;
+  const parts = txt.split(":").map((p) => Number(p.trim()));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (parts.length === 2) return Math.round(parts[0] * 60 + parts[1]);
+  if (parts.length === 3) return Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+  return null;
+}
+
+export function goalFeasibilityBadge(feasibility) {
+  const m = {
+    on_track: { cls: "badge-emerald", label: "On Track" },
+    achievable: { cls: "badge-teal", label: "Achievable" },
+    stretch: { cls: "badge-amber", label: "Stretch Goal" },
+    ambitious: { cls: "badge-coral", label: "Ambitious" },
+  };
+  return m[feasibility] || { cls: "badge-muted", label: feasibility || "Goal" };
+}
+
 export function fmtDate(iso) {
   if (!iso) return "—";
   const d = new Date(`${iso.slice(0, 10)}T00:00:00`);

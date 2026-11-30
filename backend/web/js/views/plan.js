@@ -1,5 +1,17 @@
 import { api } from "../api.js";
-import { esc, fmtDate, fmtDayPill, fmtDist, fmtPaceRange, fmtTreadmill, workoutBadge } from "../format.js";
+import {
+  esc,
+  fmtDate,
+  fmtDayPill,
+  fmtDist,
+  fmtDuration,
+  fmtPace,
+  fmtPaceRange,
+  fmtTreadmill,
+  goalFeasibilityBadge,
+  parseTimeToSeconds,
+  workoutBadge,
+} from "../format.js";
 
 function openRescheduleModal(wo, ctx) {
   ctx.openModal(
@@ -113,13 +125,17 @@ function openReconfigureModal(plan, ctx) {
       </div>
       <div class="form-row">
         <label class="field">
+          <span>Goal Race Time (MM:SS or HH:MM:SS)</span>
+          <input type="text" name="target_time_str" value="${plan.target_time_s ? esc(fmtDuration(plan.target_time_s)) : ""}" placeholder="e.g. 25:00" />
+        </label>
+        <label class="field">
           <span>VDOT Override</span>
           <input type="number" name="current_vdot" step="0.5" min="20" max="85" value="${plan.current_vdot}" />
         </label>
-        <div style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
-          <label class="field-check"><input type="checkbox" name="include_strength" ${plan.include_strength ? "checked" : ""} /> Strength Sessions</label>
-          <label class="field-check"><input type="checkbox" name="include_mobility" ${plan.include_mobility ? "checked" : ""} /> Mobility Sessions</label>
-        </div>
+      </div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;">
+        <label class="field-check"><input type="checkbox" name="include_strength" ${plan.include_strength ? "checked" : ""} /> Strength Sessions</label>
+        <label class="field-check"><input type="checkbox" name="include_mobility" ${plan.include_mobility ? "checked" : ""} /> Mobility Sessions</label>
       </div>
       <button type="submit" class="btn btn-primary btn-full">Apply Plan Changes</button>
     </form>
@@ -137,6 +153,7 @@ function openReconfigureModal(plan, ctx) {
       box.querySelector("#reconfig-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const targetTimeS = parseTimeToSeconds(fd.get("target_time_str"));
         try {
           await api.updatePlan(plan.id, {
             days_per_week: Number(fd.get("days_per_week")),
@@ -145,6 +162,7 @@ function openReconfigureModal(plan, ctx) {
             difficulty: fd.get("difficulty"),
             terrain: fd.get("terrain"),
             current_vdot: Number(fd.get("current_vdot")),
+            target_time_s: targetTimeS,
             include_strength: fd.get("include_strength") === "on",
             include_mobility: fd.get("include_mobility") === "on",
           });
@@ -308,12 +326,24 @@ export function renderPlan(root, dash, ctx) {
     })
     .join("");
 
+  const gs = plan.goal_summary;
+  const gb = gs ? goalFeasibilityBadge(gs.feasibility) : null;
+  const goalLine = gs
+    ? `Goal: <b>${esc(fmtDuration(gs.target_time_s))}</b> (${fmtPace(gs.goal_pace_sec_km)}) · Pred: <b>${esc(fmtDuration(gs.predicted_time_s))}</b> ${
+        gs.gap_seconds > 0 ? `(${fmtDuration(gs.gap_seconds)} to shave)` : `(Ahead by ${fmtDuration(Math.abs(gs.gap_seconds))})`
+      }`
+    : "";
+
   root.innerHTML = `
     <div class="glass-card">
       <div class="card-head" style="margin-bottom:8px;">
         <div>
-          <div style="font-size:19px;font-weight:800;">${esc(plan.name)}</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:19px;font-weight:800;">${esc(plan.name)}</span>
+            ${gb ? `<span class="badge ${gb.cls}">${esc(gb.label)}</span>` : ""}
+          </div>
           <div class="card-sub">VDOT ${plan.current_vdot} · ${plan.days_per_week} runs/wk · Peak ${fmtDist(plan.peak_weekly_km)}</div>
+          ${goalLine ? `<div class="muted" style="font-size:12px;margin-top:4px;">${goalLine}</div>` : ""}
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-sm" id="btn-reconfig-plan">⚙ Plan Settings</button>
