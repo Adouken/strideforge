@@ -12,6 +12,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.auth import reset_login_rate_limits  # noqa: E402
 from app.database import dispose_engines, get_session_factory, init_db  # noqa: E402
 from app.main import create_app  # noqa: E402
 
@@ -23,15 +24,18 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("APP_PASSPHRASE", "stride-test-pass")
     monkeypatch.setenv("API_TOKEN", "stride-test-token")
     monkeypatch.setenv("SESSION_SECRET", "stride-test-session-secret")
+    monkeypatch.setenv("HEALTH_ENCRYPTION_KEY", "stride-test-vault-key-32")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "")
 
+    reset_login_rate_limits()
     dispose_engines()
     init_db()
     app = create_app()
     with TestClient(app) as tc:
         yield tc
     dispose_engines()
+    reset_login_rate_limits()
 
 
 @pytest.fixture()

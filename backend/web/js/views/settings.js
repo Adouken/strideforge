@@ -118,10 +118,13 @@ export function renderSettings(root, dash, ctx) {
       </div>
 
       <div class="glass-card">
-        <div class="card-head"><div class="card-title">System, Backups &amp; Session</div></div>
+        <div class="card-head">
+          <div class="card-title">System, Security &amp; Backups</div>
+          <span class="badge badge-emerald">AES-256-GCM Encrypted</span>
+        </div>
         <div class="list-stack">
           <div class="muted" style="font-size:13px;">
-            SQLite runs in WAL mode with 14-day rolling hot backups in <code>/data/backups</code>.
+            Health, biometric, activity &amp; API key fields are encrypted at rest with <b>${esc(p.encryption?.algorithm || "AES-256-GCM")}</b> (Key: <code>${esc(p.encryption?.key_source || "APP_PASSPHRASE")}</code>). SQLite runs in WAL mode with 14-day rolling encrypted backups in <code>/data/backups</code>.
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
             <button class="btn btn-sm" id="btn-backup-now">Create Hot Backup Now</button>

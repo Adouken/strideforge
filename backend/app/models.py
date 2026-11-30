@@ -8,6 +8,8 @@ from uuid import uuid4
 from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from .crypto import EncryptedFloat, EncryptedInt, EncryptedText
+
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -26,17 +28,17 @@ class AthleteProfile(Base):
     __tablename__ = "athlete_profiles"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
-    name: Mapped[str] = mapped_column(String(80), default="Runner")
+    name: Mapped[str] = mapped_column(EncryptedText, default="Runner")
     unit_system: Mapped[str] = mapped_column(String(8), default="km")  # km | mi
-    max_hr: Mapped[int] = mapped_column(Integer, default=190)
-    resting_hr: Mapped[int] = mapped_column(Integer, default=56)
-    birth_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_hr: Mapped[int] = mapped_column(EncryptedInt, default=190)
+    resting_hr: Mapped[int] = mapped_column(EncryptedInt, default=56)
+    birth_year: Mapped[int | None] = mapped_column(EncryptedInt, nullable=True)
     current_vdot: Mapped[float] = mapped_column(Float, default=42.0)
     vdot_source: Mapped[str] = mapped_column(String(32), default="default")
     easy_target_mode: Mapped[str] = mapped_column(String(16), default="pace_cap")  # pace_cap | hr_zone2 | open
     treadmill_incline_pct: Mapped[float] = mapped_column(Float, default=1.0)
     intervals_athlete_id: Mapped[str] = mapped_column(String(64), default="0")
-    intervals_api_key: Mapped[str] = mapped_column(String(256), default="")
+    intervals_api_key: Mapped[str] = mapped_column(EncryptedText, default="")
     intervals_auto_sync: Mapped[bool] = mapped_column(Boolean, default=False)
     intervals_sync_days: Mapped[int] = mapped_column(Integer, default=14)
     ai_provider: Mapped[str] = mapped_column(String(24), default="gemini")
@@ -139,12 +141,12 @@ class PlanLifeEvent(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("evt"))
     plan_id: Mapped[str] = mapped_column(String(64), ForeignKey("training_plans.id", ondelete="CASCADE"), index=True)
     event_type: Mapped[str] = mapped_column(String(32))  # holiday_pause | holiday_reduced | illness_injury | b_race
-    title: Mapped[str] = mapped_column(String(120))
+    title: Mapped[str] = mapped_column(EncryptedText)
     start_date: Mapped[str] = mapped_column(String(16))
     end_date: Mapped[str] = mapped_column(String(16))
     distance_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
     priority: Mapped[str] = mapped_column(String(16), default="B")
-    notes: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[str] = mapped_column(EncryptedText, default="")
     applied: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
 
@@ -160,29 +162,29 @@ class Activity(Base):
     sport_type: Mapped[str] = mapped_column(String(32), default="running")
     is_running: Mapped[bool] = mapped_column(Boolean, default=True)
     is_indoor: Mapped[bool] = mapped_column(Boolean, default=False)
-    name: Mapped[str] = mapped_column(String(140), default="Run")
+    name: Mapped[str] = mapped_column(EncryptedText, default="Run")
     start_time: Mapped[str] = mapped_column(String(64))
     local_date: Mapped[str] = mapped_column(String(16), index=True)
-    duration_s: Mapped[int] = mapped_column(Integer, default=0)
-    distance_m: Mapped[float] = mapped_column(Float, default=0.0)
-    avg_pace_sec_km: Mapped[float | None] = mapped_column(Float, nullable=True)
-    avg_hr: Mapped[float | None] = mapped_column(Float, nullable=True)
-    max_hr: Mapped[float | None] = mapped_column(Float, nullable=True)
-    active_kcal: Mapped[float | None] = mapped_column(Float, nullable=True)
-    elevation_gain_m: Mapped[float | None] = mapped_column(Float, nullable=True)
-    avg_cadence: Mapped[float | None] = mapped_column(Float, nullable=True)
-    splits_json: Mapped[str] = mapped_column(Text, default="[]")
-    hr_series_json: Mapped[str] = mapped_column(Text, default="[]")
-    training_load: Mapped[float] = mapped_column(Float, default=0.0)
-    rpe: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    feel: Mapped[str | None] = mapped_column(String(24), nullable=True)  # great | good | ok | tired | sore
-    soreness_score: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 0..5
-    notes: Mapped[str] = mapped_column(Text, default="")
+    duration_s: Mapped[int] = mapped_column(EncryptedInt, default=0)
+    distance_m: Mapped[float] = mapped_column(EncryptedFloat, default=0.0)
+    avg_pace_sec_km: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    avg_hr: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    max_hr: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    active_kcal: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    elevation_gain_m: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    avg_cadence: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    splits_json: Mapped[str] = mapped_column(EncryptedText, default="[]")
+    hr_series_json: Mapped[str] = mapped_column(EncryptedText, default="[]")
+    training_load: Mapped[float] = mapped_column(EncryptedFloat, default=0.0)
+    rpe: Mapped[int | None] = mapped_column(EncryptedInt, nullable=True)
+    feel: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)  # great | good | ok | tired | sore
+    soreness_score: Mapped[int | None] = mapped_column(EncryptedInt, nullable=True)  # 0..5
+    notes: Mapped[str] = mapped_column(EncryptedText, default="")
     shoe_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     matched_workout_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    compliance_score: Mapped[float | None] = mapped_column(Float, nullable=True)
-    pace_delta_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
-    ai_debrief: Mapped[str | None] = mapped_column(Text, nullable=True)
+    compliance_score: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    pace_delta_pct: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    ai_debrief: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
     created_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
     updated_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
 
@@ -191,19 +193,19 @@ class DailyReadiness(Base):
     __tablename__ = "daily_readiness"
 
     date: Mapped[str] = mapped_column(String(16), primary_key=True)
-    hrv_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
-    resting_hr: Mapped[float | None] = mapped_column(Float, nullable=True)
-    sleep_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
-    vo2_max: Mapped[float | None] = mapped_column(Float, nullable=True)
-    body_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
-    running_load: Mapped[float] = mapped_column(Float, default=0.0)
-    cross_sport_load: Mapped[float] = mapped_column(Float, default=0.0)
-    total_load: Mapped[float] = mapped_column(Float, default=0.0)
-    acute_load: Mapped[float] = mapped_column(Float, default=0.0)
-    chronic_load: Mapped[float] = mapped_column(Float, default=0.0)
-    acwr: Mapped[float] = mapped_column(Float, default=1.0)
-    readiness_score: Mapped[float] = mapped_column(Float, default=75.0)
-    readiness_status: Mapped[str] = mapped_column(String(16), default="good")
+    hrv_ms: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    resting_hr: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    sleep_hours: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    vo2_max: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    body_weight_kg: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    running_load: Mapped[float] = mapped_column(EncryptedFloat, default=0.0)
+    cross_sport_load: Mapped[float] = mapped_column(EncryptedFloat, default=0.0)
+    total_load: Mapped[float] = mapped_column(EncryptedFloat, default=0.0)
+    acute_load: Mapped[float] = mapped_column(EncryptedFloat, default=0.0)
+    chronic_load: Mapped[float] = mapped_column(EncryptedFloat, default=0.0)
+    acwr: Mapped[float] = mapped_column(EncryptedFloat, default=1.0)
+    readiness_score: Mapped[float] = mapped_column(EncryptedFloat, default=75.0)
+    readiness_status: Mapped[str] = mapped_column(EncryptedText, default="good")
     source: Mapped[str] = mapped_column(String(32), default="computed")
     updated_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
 

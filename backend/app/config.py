@@ -36,6 +36,7 @@ class Settings:
     app_passphrase: str
     api_token: str
     session_secret: str
+    health_encryption_key: str
     data_dir: Path
     port: int
     tz: str
@@ -55,6 +56,18 @@ class Settings:
         return self.data_dir / "backups"
 
     @property
+    def vault_salt_path(self) -> Path:
+        return self.data_dir / ".vault_salt"
+
+    @property
+    def using_dedicated_encryption_key(self) -> bool:
+        return bool(self.health_encryption_key)
+
+    @property
+    def effective_encryption_secret(self) -> str:
+        return self.health_encryption_key or self.app_passphrase
+
+    @property
     def ai_enabled(self) -> bool:
         if self.ai_provider == "openai":
             return bool(self.openai_api_key)
@@ -72,6 +85,7 @@ def get_settings() -> Settings:
     passphrase = os.environ.get("APP_PASSPHRASE", "strideforge-dev")
     api_token = os.environ.get("API_TOKEN", "strideforge-dev-token")
     session_secret = os.environ.get("SESSION_SECRET", "strideforge-dev-session-secret")
+    health_encryption_key = os.environ.get("HEALTH_ENCRYPTION_KEY", "").strip()
     port = int(os.environ.get("PORT", "8090"))
     tz = os.environ.get("TZ", "Europe/London")
 
@@ -86,6 +100,7 @@ def get_settings() -> Settings:
         app_passphrase=passphrase,
         api_token=api_token,
         session_secret=session_secret,
+        health_encryption_key=health_encryption_key,
         data_dir=data_dir,
         port=port,
         tz=tz,
