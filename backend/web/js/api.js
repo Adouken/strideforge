@@ -89,6 +89,9 @@ export const api = {
   syncIntervals: (pull = true, push = true) =>
     request(`/api/v1/integrations/intervals/sync?pull=${pull}&push=${push}`, { method: "POST" }),
   triggerBackup: () => request("/api/v1/backup", { method: "POST" }),
+  getHealthCheckin: (date = "") =>
+    request(`/api/v1/health/checkin${date ? `?date=${encodeURIComponent(date)}` : ""}`),
+  saveHealthCheckin: (body) => request("/api/v1/health/checkin", { method: "POST", body }),
 
   uploadAppleHealthExport: (file, lookbackDays = 365) => {
     const fd = new FormData();

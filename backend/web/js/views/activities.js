@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { renderSplitsBarHTML } from "../charts.js";
+import { renderHRSeriesSVG, renderSplitsBarHTML } from "../charts.js";
 import { esc, fmtDate, fmtDistFromMeters, fmtDuration, fmtPace, sportIcon, state } from "../format.js";
 
 let activeFilter = "all";
@@ -20,9 +20,11 @@ function openEditActivityModal(act, shoes, ctx) {
         <span>${fmtDuration(act.duration_s)}</span>
         ${act.avg_pace_sec_km ? `<span>${fmtPace(act.avg_pace_sec_km)}</span>` : ""}
         ${act.avg_hr ? `<span>Avg HR ${Math.round(act.avg_hr)} bpm</span>` : ""}
+        ${act.max_hr ? `<span>Max HR ${Math.round(act.max_hr)} bpm</span>` : ""}
         <span>Load ${Math.round(act.training_load)}</span>
       </div>
       ${act.ai_debrief ? `<div class="insight-card" style="padding:10px 12px;font-size:13px;"><b>Coach Debrief:</b> ${esc(act.ai_debrief)}</div>` : ""}
+      ${renderHRSeriesSVG(act.hr_series, act.avg_hr, act.max_hr)}
       ${renderSplitsBarHTML(act.splits)}
       <form id="edit-act-form" class="stack-form">
         <div class="form-row">
@@ -158,7 +160,7 @@ export async function renderActivities(root, dash, ctx) {
       </div>
       <div class="dropzone" id="health-dropzone">
         <div style="font-weight:700;font-size:14px;">Drop <code>export.zip</code>, <code>export.xml</code>, <code>.gpx</code>, or <code>.fit</code> here (or click to browse)</div>
-        <div class="muted" style="font-size:12px;margin-top:4px;">Also streams automatically via Health Auto Export webhook in Settings.</div>
+        <div class="muted" style="font-size:12px;margin-top:4px;">Also pulls automatically via free <b>Intervals Companion</b> or built-in <b>Apple Shortcuts</b> in Settings.</div>
         <input type="file" id="health-file-input" class="hidden" accept=".zip,.xml,.gpx,.fit" />
       </div>
     </div>

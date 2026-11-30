@@ -27,6 +27,7 @@ class ProfileSettingsUpdate(BaseModel):
     intervals_athlete_id: Optional[str] = Field(default=None, max_length=64)
     intervals_api_key: Optional[str] = Field(default=None, max_length=256)
     intervals_auto_sync: Optional[bool] = None
+    intervals_auto_pull_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
     intervals_sync_days: Optional[int] = Field(default=None, ge=3, le=42)
     ai_provider: Optional[Literal["gemini", "openai"]] = None
     ai_model: Optional[str] = Field(default=None, max_length=80)
@@ -192,6 +193,18 @@ class StrengthSessionCompleteRequest(BaseModel):
     rpe: Optional[int] = Field(default=None, ge=1, le=10)
     exercises: list[StrengthExerciseLogInput] = Field(default_factory=list)
     notes: str = ""
+
+
+class HealthCheckinRequest(BaseModel):
+    date: Optional[str] = None
+    hrv_ms: Optional[float] = Field(default=None, ge=5.0, le=300.0)
+    resting_hr: Optional[float] = Field(default=None, ge=25.0, le=140.0)
+    sleep_hours: Optional[float] = Field(default=None, ge=0.0, le=24.0)
+    vo2_max: Optional[float] = Field(default=None, ge=15.0, le=95.0)
+    body_weight_kg: Optional[float] = Field(default=None, ge=25.0, le=250.0)
+    soreness_score: Optional[int] = Field(default=None, ge=0, le=5)
+    energy_score: Optional[int] = Field(default=None, ge=1, le=5)
+    notes: Optional[str] = Field(default=None, max_length=1000)
 
 
 class WidgetNextWorkout(BaseModel):

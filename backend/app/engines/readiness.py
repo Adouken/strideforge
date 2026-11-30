@@ -171,11 +171,24 @@ def recalculate_readiness_series(
         elif 0.85 <= acwr <= 1.20:
             score += 4.0
 
-        # Recent soreness carry-over (today & yesterday)
+        # Recent soreness carry-over (activities + morning check-ins today & yesterday)
         yday_iso = (date.fromisoformat(cur_date) - timedelta(days=1)).isoformat()
-        recent_sore = max(max_soreness_by_day.get(cur_date, 0), max_soreness_by_day.get(yday_iso, 0))
+        yday_row = existing_rows.get(yday_iso)
+        recent_sore = max(
+            max_soreness_by_day.get(cur_date, 0),
+            max_soreness_by_day.get(yday_iso, 0),
+            row.soreness_score or 0,
+            (yday_row.soreness_score or 0) if yday_row else 0,
+        )
         if recent_sore >= 3:
             score -= (recent_sore - 2) * 8.0
+
+        # Morning subjective energy score (1..5)
+        if row.energy_score is not None:
+            if row.energy_score <= 2:
+                score -= (3 - row.energy_score) * 6.0
+            elif row.energy_score >= 4:
+                score += (row.energy_score - 3) * 3.0
 
         score = round(max(10.0, min(100.0, score)), 1)
         row.readiness_score = score

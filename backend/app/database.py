@@ -22,11 +22,18 @@ _SCHEMA_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "athlete_profiles": [
         ("treadmill_incline_pct", "REAL NOT NULL DEFAULT 1.0"),
         ("strength_equipment", "VARCHAR(24) NOT NULL DEFAULT 'dumbbells'"),
+        ("intervals_auto_pull_minutes", "INTEGER NOT NULL DEFAULT 60"),
         ("intervals_sync_days", "INTEGER NOT NULL DEFAULT 14"),
         ("ai_provider", "VARCHAR(24) NOT NULL DEFAULT 'gemini'"),
         ("ai_model", "VARCHAR(80) NOT NULL DEFAULT ''"),
         ("last_hae_webhook_at", "VARCHAR(64)"),
         ("last_intervals_sync_at", "VARCHAR(64)"),
+        ("last_shortcut_sync_at", "VARCHAR(64)"),
+    ],
+    "daily_readiness": [
+        ("soreness_score", "TEXT"),
+        ("energy_score", "TEXT"),
+        ("notes", "TEXT NOT NULL DEFAULT ''"),
     ],
 }
 
@@ -141,6 +148,9 @@ _ENCRYPTED_COLUMNS: list[tuple[type, str, str, list[str]]] = [
             "acwr",
             "readiness_score",
             "readiness_status",
+            "soreness_score",
+            "energy_score",
+            "notes",
         ],
     ),
     (
@@ -216,6 +226,7 @@ def seed_defaults(db: Session) -> None:
             intervals_athlete_id=settings.intervals_athlete_id,
             intervals_api_key=settings.intervals_api_key,
             intervals_auto_sync=bool(settings.intervals_api_key),
+            intervals_auto_pull_minutes=60,
             intervals_sync_days=14,
             ai_provider=settings.ai_provider,
             ai_model=settings.ai_model,

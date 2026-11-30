@@ -14,8 +14,8 @@ import zipfile
 
 from sqlalchemy.orm import Session
 
-from ..models import Activity, AthleteProfile, DailyReadiness, new_id, utc_now_iso
-from .adaptation import evaluate_adaptations, match_activity_to_workout
+from ..models import Activity, AthleteProfile, DailyReadiness, PlannedWorkout, new_id, utc_now_iso
+from .adaptation import _best_work_pace_from_splits, evaluate_adaptations, match_activity_to_workout
 from .readiness import compute_activity_load, recalculate_readiness_series
 
 _RUNNING_KEYWORDS = ("run", "running", "treadmill", "trail", "track", "jog")
@@ -630,12 +630,24 @@ def ingest_activities_and_metrics(
             # Update telemetry if richer payload arrives for same external_uid
             if item.get("avg_hr") and not existing.avg_hr:
                 existing.avg_hr = item["avg_hr"]
+            if item.get("max_hr") and not existing.max_hr:
+                existing.max_hr = item["max_hr"]
+            splits_updated = False
             if item.get("splits") and existing.splits_json in {"[]", ""}:
                 existing.splits_json = json.dumps(item["splits"])
+                splits_updated = True
             if item.get("hr_series") and existing.hr_series_json in {"[]", ""}:
                 existing.hr_series_json = json.dumps(item["hr_series"])
             existing.training_load = load
             existing.updated_at = now_iso
+            if splits_updated and existing.matched_workout_id:
+                wo = db.get(PlannedWorkout, existing.matched_workout_id)
+                if wo and wo.target_pace_sec_km:
+                    eval_pace = _best_work_pace_from_splits(existing, wo)
+                    if eval_pace:
+                        existing.pace_delta_pct = round(
+                            ((eval_pace - wo.target_pace_sec_km) / wo.target_pace_sec_km) * 100.0, 2
+                        )
             updated_acts += 1
 
     metrics_upserted = 0

@@ -41,11 +41,13 @@ class AthleteProfile(Base):
     intervals_athlete_id: Mapped[str] = mapped_column(String(64), default="0")
     intervals_api_key: Mapped[str] = mapped_column(EncryptedText, default="")
     intervals_auto_sync: Mapped[bool] = mapped_column(Boolean, default=False)
+    intervals_auto_pull_minutes: Mapped[int] = mapped_column(Integer, default=60)
     intervals_sync_days: Mapped[int] = mapped_column(Integer, default=14)
     ai_provider: Mapped[str] = mapped_column(String(24), default="gemini")
     ai_model: Mapped[str] = mapped_column(String(80), default="")
     last_hae_webhook_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_intervals_sync_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_shortcut_sync_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
     updated_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
 
 
@@ -207,6 +209,9 @@ class DailyReadiness(Base):
     acwr: Mapped[float] = mapped_column(EncryptedFloat, default=1.0)
     readiness_score: Mapped[float] = mapped_column(EncryptedFloat, default=75.0)
     readiness_status: Mapped[str] = mapped_column(EncryptedText, default="good")
+    soreness_score: Mapped[int | None] = mapped_column(EncryptedInt, nullable=True)
+    energy_score: Mapped[int | None] = mapped_column(EncryptedInt, nullable=True)
+    notes: Mapped[str] = mapped_column(EncryptedText, default="", server_default="")
     source: Mapped[str] = mapped_column(String(32), default="computed")
     updated_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
 

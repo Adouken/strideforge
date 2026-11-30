@@ -50,6 +50,7 @@ def serialize_profile(profile: AthleteProfile) -> dict[str, Any]:
         "intervals_athlete_id": profile.intervals_athlete_id,
         "intervals_configured": bool(profile.intervals_api_key.strip()),
         "intervals_auto_sync": profile.intervals_auto_sync,
+        "intervals_auto_pull_minutes": getattr(profile, "intervals_auto_pull_minutes", 60),
         "intervals_sync_days": profile.intervals_sync_days,
         "ai_provider": profile.ai_provider,
         "ai_model": profile.ai_model,
@@ -61,6 +62,7 @@ def serialize_profile(profile: AthleteProfile) -> dict[str, Any]:
         },
         "last_hae_webhook_at": profile.last_hae_webhook_at,
         "last_intervals_sync_at": profile.last_intervals_sync_at,
+        "last_shortcut_sync_at": getattr(profile, "last_shortcut_sync_at", None),
         "hr_zones": hr_zones(profile.max_hr, profile.resting_hr),
         "training_paces": training_paces(profile.current_vdot),
         "race_predictions": race_predictions(profile.current_vdot),
@@ -277,6 +279,9 @@ def serialize_readiness(row: DailyReadiness | None) -> dict[str, Any]:
             "acwr": 1.0,
             "readiness_score": 80.0,
             "readiness_status": "optimal",
+            "soreness_score": None,
+            "energy_score": None,
+            "notes": "",
         }
     return {
         "date": row.date,
@@ -293,4 +298,7 @@ def serialize_readiness(row: DailyReadiness | None) -> dict[str, Any]:
         "acwr": row.acwr,
         "readiness_score": row.readiness_score,
         "readiness_status": row.readiness_status,
+        "soreness_score": row.soreness_score,
+        "energy_score": row.energy_score,
+        "notes": row.notes or "",
     }

@@ -12,6 +12,7 @@ import {
   goalFeasibilityBadge,
   readinessBadge,
   sportIcon,
+  state,
   workoutBadge,
 } from "../format.js";
 
@@ -174,6 +175,19 @@ export function renderToday(root, dash, ctx) {
           <span class="badge ${readinessBadge(readiness.readiness_status)}">${esc(readiness.readiness_status)}</span>
         </div>
         <div class="muted" style="font-size:12px;margin-top:4px;">ACWR ${Number(readiness.acwr).toFixed(2)} · Run ${Math.round(readiness.running_load)} / Cross ${Math.round(readiness.cross_sport_load)}</div>
+        ${(() => {
+          const parts = [];
+          if (readiness.hrv_ms) parts.push(`HRV ${Math.round(readiness.hrv_ms)}ms`);
+          if (readiness.resting_hr) parts.push(`RHR ${Math.round(readiness.resting_hr)}`);
+          if (readiness.sleep_hours) parts.push(`Sleep ${Number(readiness.sleep_hours).toFixed(1)}h`);
+          if (readiness.soreness_score !== null && readiness.soreness_score !== undefined) parts.push(`Sore ${readiness.soreness_score}/5`);
+          if (readiness.energy_score) parts.push(`Energy ${readiness.energy_score}/5`);
+          return parts.length ? `<div class="muted" style="font-size:11px;margin-top:3px;">${esc(parts.join(" · "))}</div>` : "";
+        })()}
+        <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-sm" id="btn-today-checkin">+ Check-In</button>
+          ${profile.intervals_configured ? `<button class="btn btn-indigo btn-sm" id="btn-today-sync">↻ Sync</button>` : ""}
+        </div>
       </div>
       <div class="glass-card">
         <div class="kpi-label">Current VDOT</div>
@@ -244,6 +258,17 @@ export function renderToday(root, dash, ctx) {
   root.querySelector("#btn-start-wizard")?.addEventListener("click", () => ctx.openPlanWizardModal());
   root.querySelector("#btn-go-import")?.addEventListener("click", () => ctx.navigateTo("activities"));
   root.querySelector("#btn-view-all-acts")?.addEventListener("click", () => ctx.navigateTo("activities"));
+  root.querySelector("#btn-today-checkin")?.addEventListener("click", () => ctx.openHealthCheckinModal());
+  root.querySelector("#btn-today-sync")?.addEventListener("click", async () => {
+    try {
+      const res = await api.syncIntervals(true, true);
+      state.activities = null;
+      ctx.showToast(`Pulled ${res.pull?.activities_created ?? 0} new · Pushed ${res.push?.pushed ?? 0} workouts`);
+      await ctx.refreshDashboard();
+    } catch (err) {
+      ctx.showToast(err.message);
+    }
+  });
 
   if (focusWo) {
     root.querySelector("#btn-hero-log")?.addEventListener("click", () => ctx.openLogWorkoutModal(focusWo));
