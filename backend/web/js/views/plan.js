@@ -303,6 +303,7 @@ export function renderPlan(root, dash, ctx) {
               </div>
               <div class="row-right">
                 ${wo.category === "run" || wo.category === "race" ? `<button class="btn btn-sm btn-watch" data-id="${esc(wo.id)}">⌚</button>` : ""}
+                ${wo.category === "strength" || wo.category === "mobility" ? `<button class="btn btn-primary btn-sm btn-strength-studio" data-id="${esc(wo.id)}">${wo.category === "strength" ? "🏋️ Workout" : "🧘 Flow"}</button>` : ""}
                 <button class="btn btn-sm btn-move" data-id="${esc(wo.id)}">Adjust</button>
               </div>
             </div>
@@ -375,6 +376,9 @@ export function renderPlan(root, dash, ctx) {
   }
   root.querySelectorAll(".btn-watch").forEach((b) => {
     b.addEventListener("click", () => ctx.openWatchCardModal(b.dataset.id));
+  });
+  root.querySelectorAll(".btn-strength-studio").forEach((b) => {
+    b.addEventListener("click", () => ctx.openStrengthSessionModal(b.dataset.id));
   });
   root.querySelectorAll(".btn-move").forEach((b) => {
     b.addEventListener("click", () => openRescheduleModal(allWorkouts.get(b.dataset.id), ctx));

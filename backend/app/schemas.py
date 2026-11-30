@@ -23,6 +23,7 @@ class ProfileSettingsUpdate(BaseModel):
     current_vdot: Optional[float] = Field(default=None, ge=20.0, le=85.0)
     easy_target_mode: Optional[Literal["pace_cap", "hr_zone2", "open"]] = None
     treadmill_incline_pct: Optional[float] = Field(default=None, ge=0.0, le=15.0)
+    strength_equipment: Optional[Literal["bodyweight", "dumbbells", "gym"]] = None
     intervals_athlete_id: Optional[str] = Field(default=None, max_length=64)
     intervals_api_key: Optional[str] = Field(default=None, max_length=256)
     intervals_auto_sync: Optional[bool] = None
@@ -170,6 +171,27 @@ class IntervalsTestRequest(BaseModel):
 
 class CoachChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+
+
+class StrengthSetInput(BaseModel):
+    reps: Optional[int] = Field(default=None, ge=0, le=500)
+    weight_kg: Optional[float] = Field(default=None, ge=0.0, le=500.0)
+    done: bool = True
+
+
+class StrengthExerciseLogInput(BaseModel):
+    exercise_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=140)
+    sets: list[StrengthSetInput] = Field(default_factory=list)
+
+
+class StrengthSessionCompleteRequest(BaseModel):
+    equipment_mode: Literal["bodyweight", "dumbbells", "gym"] = "dumbbells"
+    template_key: Optional[str] = Field(default=None, max_length=64)
+    duration_min: int = Field(default=25, ge=5, le=240)
+    rpe: Optional[int] = Field(default=None, ge=1, le=10)
+    exercises: list[StrengthExerciseLogInput] = Field(default_factory=list)
+    notes: str = ""
 
 
 class WidgetNextWorkout(BaseModel):

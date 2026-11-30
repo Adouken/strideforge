@@ -48,10 +48,20 @@ export function renderSettings(root, dash, ctx) {
               <input type="number" name="treadmill_incline_pct" step="0.5" min="0" max="15" value="${p.treadmill_incline_pct ?? 1.0}" />
             </label>
           </div>
-          <label class="field">
-            <span>Current VDOT (Changing repaces future plan workouts)</span>
-            <input type="number" name="current_vdot" step="0.5" min="20" max="85" value="${p.current_vdot}" />
-          </label>
+          <div class="form-row">
+            <label class="field">
+              <span>Current VDOT (Changing repaces future plan workouts)</span>
+              <input type="number" name="current_vdot" step="0.5" min="20" max="85" value="${p.current_vdot}" />
+            </label>
+            <label class="field">
+              <span>Default Strength Equipment</span>
+              <select name="strength_equipment">
+                <option value="bodyweight" ${p.strength_equipment === "bodyweight" ? "selected" : ""}>At Home — Bodyweight Only</option>
+                <option value="dumbbells" ${!p.strength_equipment || p.strength_equipment === "dumbbells" ? "selected" : ""}>At Home — Dumbbells &amp; Bands</option>
+                <option value="gym" ${p.strength_equipment === "gym" ? "selected" : ""}>Full Gym</option>
+              </select>
+            </label>
+          </div>
           <button type="submit" class="btn btn-primary btn-full">Save Athlete Preferences</button>
         </form>
       </div>
@@ -146,6 +156,7 @@ export function renderSettings(root, dash, ctx) {
         resting_hr: Number(fd.get("resting_hr")),
         easy_target_mode: fd.get("easy_target_mode"),
         treadmill_incline_pct: Number(fd.get("treadmill_incline_pct")),
+        strength_equipment: fd.get("strength_equipment"),
         current_vdot: Number(fd.get("current_vdot")),
       });
       ctx.showToast("Athlete preferences saved");

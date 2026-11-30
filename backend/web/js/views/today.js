@@ -150,7 +150,10 @@ export function renderToday(root, dash, ctx) {
               <div class="row-sub">${esc(w.subtitle || w.description)}</div>
             </div>
           </div>
-          <button class="btn btn-sm btn-complete-extra" data-id="${esc(w.id)}">${w.status === "completed" ? "✓ Done" : "Mark Done"}</button>
+          <div class="row-right">
+            ${w.category === "strength" || w.category === "mobility" ? `<button class="btn btn-primary btn-sm btn-open-strength" data-id="${esc(w.id)}">${w.status === "completed" ? "Edit Log" : "Start / Log"}</button>` : ""}
+            <button class="btn btn-sm btn-complete-extra" data-id="${esc(w.id)}">${w.status === "completed" ? "✓ Done" : "Mark Done"}</button>
+          </div>
         </div>
       `;
     })
@@ -282,6 +285,10 @@ export function renderToday(root, dash, ctx) {
         ctx.showToast(err.message);
       }
     });
+  });
+
+  root.querySelectorAll(".btn-open-strength").forEach((btn) => {
+    btn.addEventListener("click", () => ctx.openStrengthSessionModal(btn.dataset.id));
   });
 
   root.querySelectorAll(".btn-complete-extra").forEach((btn) => {

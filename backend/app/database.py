@@ -14,13 +14,14 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from .config import get_settings
 from .crypto import clear_key_cache, is_encrypted_raw
-from .models import Activity, AthleteProfile, Base, DailyReadiness, PlanLifeEvent, Shoe, utc_now_iso
+from .models import Activity, AthleteProfile, Base, DailyReadiness, PlanLifeEvent, Shoe, StrengthLog, utc_now_iso
 
 _ENGINE_CACHE: dict[Path, Engine] = {}
 
 _SCHEMA_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "athlete_profiles": [
         ("treadmill_incline_pct", "REAL NOT NULL DEFAULT 1.0"),
+        ("strength_equipment", "VARCHAR(24) NOT NULL DEFAULT 'dumbbells'"),
         ("intervals_sync_days", "INTEGER NOT NULL DEFAULT 14"),
         ("ai_provider", "VARCHAR(24) NOT NULL DEFAULT 'gemini'"),
         ("ai_model", "VARCHAR(80) NOT NULL DEFAULT ''"),
@@ -141,6 +142,12 @@ _ENCRYPTED_COLUMNS: list[tuple[type, str, str, list[str]]] = [
             "readiness_score",
             "readiness_status",
         ],
+    ),
+    (
+        StrengthLog,
+        "strength_logs",
+        "id",
+        ["duration_min", "rpe", "exercises_json", "notes"],
     ),
 ]
 

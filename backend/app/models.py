@@ -37,6 +37,7 @@ class AthleteProfile(Base):
     vdot_source: Mapped[str] = mapped_column(String(32), default="default")
     easy_target_mode: Mapped[str] = mapped_column(String(16), default="pace_cap")  # pace_cap | hr_zone2 | open
     treadmill_incline_pct: Mapped[float] = mapped_column(Float, default=1.0)
+    strength_equipment: Mapped[str] = mapped_column(String(24), default="dumbbells")  # bodyweight | dumbbells | gym
     intervals_athlete_id: Mapped[str] = mapped_column(String(64), default="0")
     intervals_api_key: Mapped[str] = mapped_column(EncryptedText, default="")
     intervals_auto_sync: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -240,5 +241,23 @@ class Shoe(Base):
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     retired: Mapped[bool] = mapped_column(Boolean, default=False)
     notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
+    updated_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
+
+
+class StrengthLog(Base):
+    __tablename__ = "strength_logs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("slog"))
+    planned_workout_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    activity_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    local_date: Mapped[str] = mapped_column(String(16), index=True)
+    category: Mapped[str] = mapped_column(String(24), default="strength")  # strength | mobility
+    equipment_mode: Mapped[str] = mapped_column(String(24), default="dumbbells")
+    template_key: Mapped[str] = mapped_column(String(64), default="single_leg_stability")
+    duration_min: Mapped[int] = mapped_column(EncryptedInt, default=25)
+    rpe: Mapped[int | None] = mapped_column(EncryptedInt, nullable=True)
+    exercises_json: Mapped[str] = mapped_column(EncryptedText, default="[]")
+    notes: Mapped[str] = mapped_column(EncryptedText, default="")
     created_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
     updated_at: Mapped[str] = mapped_column(String(64), default=utc_now_iso)
