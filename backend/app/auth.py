@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import time
 from typing import Optional
 
 from fastapi import HTTPException, Request, Response, status
@@ -12,6 +13,45 @@ from .config import get_settings
 
 SESSION_COOKIE_NAME = "strideforge_session"
 SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60  # 30 days
+_LOGIN_MAX_FAILURES = 5
+_LOGIN_WINDOW_SECONDS = 300
+_FAILED_LOGINS_BY_IP: dict[str, list[float]] = {}
+
+
+def reset_login_rate_limits() -> None:
+    """Reset in-memory failed login counters (for tests)."""
+    _FAILED_LOGINS_BY_IP.clear()
+
+
+def _prune_attempts(client_ip: str, now: float) -> list[float]:
+    cutoff = now - _LOGIN_WINDOW_SECONDS
+    attempts = [t for t in _FAILED_LOGINS_BY_IP.get(client_ip, []) if t >= cutoff]
+    if attempts:
+        _FAILED_LOGINS_BY_IP[client_ip] = attempts
+    else:
+        _FAILED_LOGINS_BY_IP.pop(client_ip, None)
+    return attempts
+
+
+def check_login_rate_limit(client_ip: str) -> None:
+    """Reject login attempts with HTTP 429 after repeated failures."""
+    attempts = _prune_attempts(client_ip, time.monotonic())
+    if len(attempts) >= _LOGIN_MAX_FAILURES:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed passphrase attempts. Wait 5 minutes before retrying.",
+        )
+
+
+def record_login_failure(client_ip: str) -> None:
+    now = time.monotonic()
+    attempts = _prune_attempts(client_ip, now)
+    attempts.append(now)
+    _FAILED_LOGINS_BY_IP[client_ip] = attempts
+
+
+def clear_login_failures(client_ip: str) -> None:
+    _FAILED_LOGINS_BY_IP.pop(client_ip, None)
 
 
 def _serializer() -> URLSafeTimedSerializer:

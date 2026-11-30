@@ -52,6 +52,11 @@ def serialize_profile(profile: AthleteProfile) -> dict[str, Any]:
         "ai_provider": profile.ai_provider,
         "ai_model": profile.ai_model,
         "ai_enabled": settings.ai_enabled,
+        "encryption": {
+            "enabled": True,
+            "algorithm": "AES-256-GCM",
+            "key_source": "HEALTH_ENCRYPTION_KEY" if settings.using_dedicated_encryption_key else "APP_PASSPHRASE",
+        },
         "last_hae_webhook_at": profile.last_hae_webhook_at,
         "last_intervals_sync_at": profile.last_intervals_sync_at,
         "hr_zones": hr_zones(profile.max_hr, profile.resting_hr),

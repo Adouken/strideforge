@@ -2,6 +2,8 @@
 
 StrideForge uses a **zero-Xcode bridge** so your structured interval workouts land directly inside Apple's native Apple Watch Workout app and your completed runs, padel/gym sessions, and recovery metrics flow automatically back into StrideForge.
 
+> **Encryption at Rest:** All ingested Apple Health biometrics, runs, notes, and your Intervals.icu API key are encrypted in SQLite (`strideforge.db` and `/data/backups/*.db`) using **AES-256-GCM** keyed from `HEALTH_ENCRYPTION_KEY` (or `APP_PASSPHRASE` if omitted). Back up `HEALTH_ENCRYPTION_KEY` and `/data/.vault_salt` safely.
+
 ---
 
 ## 1. Automatic Structured Workouts on Apple Watch (Intervals.icu + WorkoutKit)

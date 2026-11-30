@@ -10,9 +10,11 @@ from typing import Generator
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm.attributes import flag_modified
 
 from .config import get_settings
-from .models import AthleteProfile, Base, Shoe, utc_now_iso
+from .crypto import clear_key_cache, is_encrypted_raw
+from .models import Activity, AthleteProfile, Base, DailyReadiness, PlanLifeEvent, Shoe, utc_now_iso
 
 _ENGINE_CACHE: dict[Path, Engine] = {}
 
@@ -61,6 +63,7 @@ def dispose_engines() -> None:
     for engine in _ENGINE_CACHE.values():
         engine.dispose()
     _ENGINE_CACHE.clear()
+    clear_key_cache()
 
 
 def get_session_factory() -> sessionmaker[Session]:
@@ -90,14 +93,100 @@ def ensure_schema_migrations(engine: Engine) -> None:
                     conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}"))
 
 
+_ENCRYPTED_COLUMNS: list[tuple[type, str, str, list[str]]] = [
+    (AthleteProfile, "athlete_profiles", "id", ["name", "max_hr", "resting_hr", "birth_year", "intervals_api_key"]),
+    (PlanLifeEvent, "plan_life_events", "id", ["title", "notes"]),
+    (
+        Activity,
+        "activities",
+        "id",
+        [
+            "name",
+            "duration_s",
+            "distance_m",
+            "avg_pace_sec_km",
+            "avg_hr",
+            "max_hr",
+            "active_kcal",
+            "elevation_gain_m",
+            "avg_cadence",
+            "splits_json",
+            "hr_series_json",
+            "training_load",
+            "rpe",
+            "feel",
+            "soreness_score",
+            "notes",
+            "compliance_score",
+            "pace_delta_pct",
+            "ai_debrief",
+        ],
+    ),
+    (
+        DailyReadiness,
+        "daily_readiness",
+        "date",
+        [
+            "hrv_ms",
+            "resting_hr",
+            "sleep_hours",
+            "vo2_max",
+            "body_weight_kg",
+            "running_load",
+            "cross_sport_load",
+            "total_load",
+            "acute_load",
+            "chronic_load",
+            "acwr",
+            "readiness_score",
+            "readiness_status",
+        ],
+    ),
+]
+
+
+def encrypt_legacy_rows(engine: Engine) -> int:
+    """Encrypt any legacy unencrypted rows in SQLite and VACUUM scrubbed pages."""
+    migrated = 0
+    session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+    with engine.connect() as raw_conn, session_factory() as db:
+        for model_cls, table_name, pk_col, cols in _ENCRYPTED_COLUMNS:
+            select_sql = text(f"SELECT {pk_col}, {', '.join(cols)} FROM {table_name}")
+            rows = raw_conn.execute(select_sql).fetchall()
+            dirty_pks: list[str] = []
+            for row in rows:
+                pk_val = row[0]
+                if any(val is not None and not is_encrypted_raw(val) for val in row[1:]):
+                    dirty_pks.append(pk_val)
+
+            for pk_val in dirty_pks:
+                obj = db.get(model_cls, pk_val)
+                if obj is None:
+                    continue
+                for col in cols:
+                    flag_modified(obj, col)
+                migrated += 1
+
+        if migrated > 0:
+            db.commit()
+
+    if migrated > 0:
+        with engine.connect() as conn:
+            conn.execution_options(isolation_level="AUTOCOMMIT").execute(text("VACUUM"))
+
+    return migrated
+
+
 def init_db() -> None:
-    """Create tables if missing, apply migrations, and seed default records."""
+    """Create tables if missing, apply migrations, seed defaults, and encrypt legacy rows."""
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
     ensure_schema_migrations(engine)
     session_factory = get_session_factory()
     with session_factory() as db:
         seed_defaults(db)
+    encrypt_legacy_rows(engine)
 
 
 def seed_defaults(db: Session) -> None:

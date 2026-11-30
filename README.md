@@ -46,6 +46,7 @@ cd c:\Gemini\strideforge\backend
      - `APP_PASSPHRASE` — Web UI / iPhone PWA login passphrase
      - `API_TOKEN` — Token for Health Auto Export (`X-API-Key`), Shortcuts, and Scriptable Widget (`Bearer`)
      - `SESSION_SECRET` — random 32+ character string
+     - `HEALTH_ENCRYPTION_KEY` — dedicated passphrase/key used to encrypt all personal health, biometric, activity, note, and API key fields at rest (`AES-256-GCM`); both `strideforge.db` and all 14-day rolling backups in `/data/backups/` stay encrypted (falls back to `APP_PASSPHRASE` if unset)
      - *(Optional)* `GEMINI_API_KEY` or `OPENAI_API_KEY` for AI Coach debriefs
 2. Open Safari on iPhone → **Share → Add to Home Screen** to install the PWA.
 3. Follow [docs/APPLE_WATCH_SETUP.md](docs/APPLE_WATCH_SETUP.md) for Apple Watch & Apple Health automation, and [docs/SCRIPTABLE_WIDGET.js](docs/SCRIPTABLE_WIDGET.js) for your Home/Lock Screen widget.

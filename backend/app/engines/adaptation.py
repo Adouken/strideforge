@@ -277,10 +277,14 @@ def evaluate_adaptations(db: Session, profile: AthleteProfile) -> list[Adaptatio
             .filter(Activity.is_running == False, Activity.local_date >= yday_iso)  # noqa: E712
             .all()
         )
-        high_sore = (
+        recent_day_acts = (
             db.query(Activity)
-            .filter(Activity.local_date >= yday_iso, Activity.soreness_score >= 4)
-            .first()
+            .filter(Activity.local_date >= yday_iso)
+            .all()
+        )
+        high_sore = next(
+            (a for a in recent_day_acts if a.soreness_score is not None and a.soreness_score >= 4),
+            None,
         )
 
         triggered_reasons: list[str] = []
