@@ -27,6 +27,62 @@ DIFFICULTY_FACTOR = {"balanced": 1.00, "challenging": 1.12, "intense": 1.24}
 PROGRESSION_RATE = {"conservative": 0.045, "steady": 0.075, "progressive": 0.105}
 
 
+def week_effective_vdot(
+    base_vdot: float,
+    goal_vdot: float | None,
+    week_num: int,
+    num_weeks: int,
+) -> float:
+    """Compute progressive effective VDOT for `week_num`, starting safely at `base_vdot`."""
+    if not goal_vdot or goal_vdot <= base_vdot or num_weeks <= 1:
+        return round(float(base_vdot), 2)
+    max_safe_lift = min(4.5, 0.45 * max(1, num_weeks - 1))
+    lift = min(goal_vdot - base_vdot, max_safe_lift)
+    frac = max(0.0, min(1.0, (week_num - 1) / float(max(1, num_weeks - 1))))
+    return round(float(base_vdot) + lift * frac, 2)
+
+
+def compute_goal_summary(plan: TrainingPlan) -> dict[str, Any]:
+    """Summarize goal race target vs current predicted finish, pace, feasibility & progress."""
+    pred_s = int(plan.predicted_race_time_s or predict_race_time(plan.current_vdot, plan.target_distance_m))
+    goal_s = int(plan.target_time_s or pred_s)
+    dist_km = max(0.5, plan.target_distance_m / 1000.0)
+    goal_pace_sec_km = int(round(goal_s / dist_km))
+    pred_pace_sec_km = int(round(pred_s / dist_km))
+    goal_vdot = vdot_from_performance(plan.target_distance_m, goal_s)
+    gap_seconds = pred_s - goal_s
+    vdot_gap = max(0.0, round(goal_vdot - float(plan.current_vdot), 2))
+
+    if gap_seconds <= 10:
+        feasibility = "on_track"
+    elif vdot_gap <= 3.0:
+        feasibility = "achievable"
+    elif vdot_gap <= 5.5:
+        feasibility = "stretch"
+    else:
+        feasibility = "ambitious"
+
+    if gap_seconds <= 0:
+        progress_pct = 100
+    else:
+        total_span = max(0.5, goal_vdot - float(plan.baseline_vdot))
+        gained = max(0.0, float(plan.current_vdot) - float(plan.baseline_vdot))
+        progress_pct = min(99, max(0, int(round((gained / total_span) * 100.0))))
+
+    return {
+        "target_distance_m": plan.target_distance_m,
+        "target_time_s": goal_s,
+        "predicted_time_s": pred_s,
+        "gap_seconds": gap_seconds,
+        "goal_pace_sec_km": goal_pace_sec_km,
+        "predicted_pace_sec_km": pred_pace_sec_km,
+        "goal_vdot": round(goal_vdot, 1),
+        "current_vdot": round(float(plan.current_vdot), 1),
+        "feasibility": feasibility,
+        "progress_pct": progress_pct,
+    }
+
+
 def _step(
     kind: str,
     label: str,
@@ -154,6 +210,7 @@ def _build_quality_workout(
     plan_type: str,
     terrain: str,
     unit: str,
+    goal_race_pace_s: int | None = None,
 ) -> dict[str, Any]:
     """Build structured Runna-style workout specification with exact steps_json."""
     easy_p = paces["easy"]
@@ -371,7 +428,9 @@ def _build_quality_workout(
     if slot_kind == "race":
         race_m = PLAN_TYPE_SPECS[plan_type]["distance_m"]
         race_km = round(race_m / 1000.0, 2)
-        if plan_type == "race_5k":
+        if goal_race_pace_s and goal_race_pace_s > 120:
+            tgt_p = {"fast": max(120, goal_race_pace_s - 4), "target": goal_race_pace_s, "slow": goal_race_pace_s + 5}
+        elif plan_type == "race_5k":
             tgt_p = int_p
         elif plan_type == "race_10k":
             tgt_p = thr_p
@@ -501,6 +560,12 @@ def build_workouts_for_week(
     week_start = date.fromisoformat(week.start_date)
     now_iso = utc_now_iso()
 
+    goal_race_pace_s = None
+    if plan.target_time_s and plan.target_distance_m > 0:
+        goal_v = vdot_from_performance(plan.target_distance_m, plan.target_time_s)
+        if goal_v - float(plan.current_vdot) <= 4.5:
+            goal_race_pace_s = int(round(plan.target_time_s / (plan.target_distance_m / 1000.0)))
+
     workouts: list[PlannedWorkout] = []
     for weekday, slot_kind, share in slots:
         w_date = (week_start + timedelta(days=weekday)).isoformat()
@@ -518,6 +583,7 @@ def build_workouts_for_week(
             plan_type=plan.plan_type,
             terrain=plan.terrain,
             unit=unit_system,
+            goal_race_pace_s=goal_race_pace_s,
         )
         workouts.append(
             PlannedWorkout(
@@ -676,7 +742,11 @@ def generate_plan_bundle(
         updated_at=now_iso,
     )
 
-    paces = training_paces(vdot)
+    goal_vdot = (
+        vdot_from_performance(plan.target_distance_m, plan.target_time_s)
+        if plan.target_time_s
+        else vdot
+    )
     week_objs: list[PlanWeek] = []
     workout_objs: list[PlannedWorkout] = []
 
@@ -696,7 +766,9 @@ def generate_plan_bundle(
             notes=f"{phase.title()} phase · Target {vol_km:.1f} km",
         )
         week_objs.append(wk)
-        wk_workouts = build_workouts_for_week(plan, wk, raw_weeks, paces, profile.unit_system)
+        eff_vdot = week_effective_vdot(vdot, goal_vdot, wk_num, raw_weeks)
+        wk_paces = training_paces(eff_vdot)
+        wk_workouts = build_workouts_for_week(plan, wk, raw_weeks, wk_paces, profile.unit_system)
         # Do not schedule workouts strictly prior to requested start_d
         for wo in wk_workouts:
             if wo.scheduled_date >= start_d.isoformat():
@@ -713,27 +785,20 @@ def repace_future_workouts(
 ) -> list[PlannedWorkout]:
     """Recalculate target paces & steps_json on all future scheduled running workouts."""
     today_iso = date.today().isoformat()
-    paces = training_paces(new_vdot)
     plan.current_vdot = round(new_vdot, 2)
     plan.predicted_race_time_s = predict_race_time(new_vdot, plan.target_distance_m)
     plan.updated_at = utc_now_iso()
     profile.current_vdot = round(new_vdot, 2)
     profile.updated_at = utc_now_iso()
 
-    zone_map = {
-        "easy": paces["easy"],
-        "easy_strides": paces["easy"],
-        "long_easy": paces["easy"],
-        "run_walk": paces["easy"],
-        "recovery": paces["recovery"],
-        "tempo": paces["threshold"],
-        "intervals": paces["interval"],
-        "hills": paces["interval"],
-        "long_progressive": paces["half_marathon"],
-        "long_race_pace": paces["marathon"] if plan.plan_type == "race_marathon" else paces["half_marathon"],
-        "race_a": paces["threshold"] if plan.plan_type == "race_10k" else (paces["interval"] if plan.plan_type == "race_5k" else paces["half_marathon"]),
-        "race_b": paces["threshold"],
-    }
+    all_weeks = db.query(PlanWeek).filter(PlanWeek.plan_id == plan.id).all()
+    total_weeks = max(1, len(all_weeks))
+    week_num_by_id = {w.id: w.week_number for w in all_weeks}
+    goal_vdot = (
+        vdot_from_performance(plan.target_distance_m, plan.target_time_s)
+        if plan.target_time_s
+        else new_vdot
+    )
 
     future_workouts = (
         db.query(PlannedWorkout)
@@ -748,6 +813,23 @@ def repace_future_workouts(
 
     updated: list[PlannedWorkout] = []
     for wo in future_workouts:
+        wk_num = week_num_by_id.get(wo.week_id, 1)
+        eff_vdot = week_effective_vdot(new_vdot, goal_vdot, wk_num, total_weeks)
+        paces = training_paces(eff_vdot)
+        zone_map = {
+            "easy": paces["easy"],
+            "easy_strides": paces["easy"],
+            "long_easy": paces["easy"],
+            "run_walk": paces["easy"],
+            "recovery": paces["recovery"],
+            "tempo": paces["threshold"],
+            "intervals": paces["interval"],
+            "hills": paces["interval"],
+            "long_progressive": paces["half_marathon"],
+            "long_race_pace": paces["marathon"] if plan.plan_type == "race_marathon" else paces["half_marathon"],
+            "race_a": paces["threshold"] if plan.plan_type == "race_10k" else (paces["interval"] if plan.plan_type == "race_5k" else paces["half_marathon"]),
+            "race_b": paces["threshold"],
+        }
         main_zone = zone_map.get(wo.workout_type, paces["easy"])
         wo.target_pace_sec_km = main_zone["target"]
         wo.target_pace_fast_sec_km = main_zone["fast"]

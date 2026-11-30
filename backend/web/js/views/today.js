@@ -9,6 +9,7 @@ import {
   fmtPace,
   fmtPaceRange,
   fmtTreadmill,
+  goalFeasibilityBadge,
   readinessBadge,
   sportIcon,
   workoutBadge,
@@ -178,8 +179,16 @@ export function renderToday(root, dash, ctx) {
       </div>
       <div class="glass-card">
         <div class="kpi-label">${plan?.race_date ? "Goal Race Countdown" : "Active Phase"}</div>
-        <div class="kpi-value num">${dash.days_to_race !== null ? `${dash.days_to_race}d` : current_week ? `Wk ${current_week.week_number}` : "—"}</div>
-        <div class="muted" style="font-size:12px;margin-top:4px;">${plan?.predicted_race_time_s ? `Pred: ${fmtDuration(plan.predicted_race_time_s)}` : esc(current_week?.phase || "Ready")}</div>
+        <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+          <div class="kpi-value num">${dash.days_to_race !== null ? `${dash.days_to_race}d` : current_week ? `Wk ${current_week.week_number}` : "—"}</div>
+          ${plan?.goal_summary ? `<span class="badge ${goalFeasibilityBadge(plan.goal_summary.feasibility).cls}">${esc(goalFeasibilityBadge(plan.goal_summary.feasibility).label)}</span>` : ""}
+        </div>
+        <div class="muted" style="font-size:12px;margin:4px 0 6px;">${
+          plan?.goal_summary
+            ? `Goal: ${fmtDuration(plan.goal_summary.target_time_s)} · Pred: ${fmtDuration(plan.goal_summary.predicted_time_s)}`
+            : esc(current_week?.phase || "Ready")
+        }</div>
+        ${plan?.goal_summary ? `<div class="progress-track"><div class="progress-fill" style="width:${plan.goal_summary.progress_pct}%;background:var(--indigo);"></div></div>` : ""}
       </div>
     </div>
   `;

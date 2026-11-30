@@ -6,7 +6,7 @@ from datetime import date, timedelta
 import json
 
 from app.engines.plan_adjuster import apply_life_event, handle_workout_status, reconfigure_plan, reschedule_workout
-from app.engines.plan_generator import PLAN_TYPE_SPECS, generate_plan_bundle
+from app.engines.plan_generator import PLAN_TYPE_SPECS, compute_goal_summary, generate_plan_bundle
 from app.models import AthleteProfile, PlanLifeEvent, PlannedWorkout, new_id
 
 
@@ -165,3 +165,44 @@ def test_life_events_and_missed_run_rebalance(db_session):
     if wk5_q:
         res = handle_workout_status(db_session, wk5_q, "rebalance_week")
         assert res["action"] == "rebalance_week"
+
+
+def test_goal_race_time_gradual_bridging_and_reconfigure(db_session):
+    profile = db_session.get(AthleteProfile, "default")
+    monday = date.today() - timedelta(days=date.today().weekday())
+    plan, weeks, workouts = generate_plan_bundle(
+        profile,
+        plan_type="race_5k",
+        start_date_str=monday.isoformat(),
+        vdot_override=35.0,       # ~27:10 5K current fitness
+        target_time_s=1500,       # 25:00 5K goal (5:00/km)
+        weeks=8,
+        days_per_week=4,
+    )
+    db_session.add(plan)
+    db_session.flush()
+    db_session.add_all(weeks)
+    db_session.flush()
+    db_session.add_all(workouts)
+    db_session.commit()
+
+    summary = compute_goal_summary(plan)
+    assert summary["target_time_s"] == 1500
+    assert summary["goal_pace_sec_km"] == 300
+    assert summary["gap_seconds"] > 60
+    assert summary["feasibility"] in {"achievable", "stretch"}
+
+    # Week 1 easy pace starts safely near VDOT 35, while Peak week sharpens toward goal
+    wk1_easy = next(w for w in workouts if w.week_id == weeks[0].id and w.workout_type in {"easy", "easy_strides"})
+    wk_peak_easy = next(w for w in workouts if w.week_id == weeks[-2].id and w.workout_type in {"easy", "easy_strides"})
+    assert wk_peak_easy.target_pace_sec_km < wk1_easy.target_pace_sec_km
+
+    race_wo = next(w for w in workouts if w.workout_type == "race_a")
+    assert race_wo.target_pace_sec_km == 300
+
+    # Reconfigure target_time_s to 24:00 (1440s)
+    reconfigure_plan(db_session, plan, {"target_time_s": 1440}, profile)
+    db_session.commit()
+    updated_summary = compute_goal_summary(plan)
+    assert updated_summary["target_time_s"] == 1440
+    assert updated_summary["goal_pace_sec_km"] == 288

@@ -22,24 +22,37 @@ def test_auth_and_end_to_end_athlete_flow(client, auth_headers, x_api_headers):
     assert ok.status_code == 200
     assert client.get("/api/v1/dashboard").status_code == 200
 
-    # 2) Preview & create plan
+    # 2) Preview & create plan (including Goal Race Time 25:00 5K round-trip)
     monday = (date.today() - timedelta(days=date.today().weekday())).isoformat()
     preview = client.post(
         "/api/v1/plans/preview",
-        json={"plan_type": "race_10k", "start_date": monday, "benchmark_distance_m": 5000, "benchmark_time_s": 1320},
+        json={"plan_type": "race_5k", "start_date": monday, "vdot": 36.0, "target_time_s": 1500},
     )
     assert preview.status_code == 200
-    assert preview.json()["total_weeks"] == 10
+    assert preview.json()["total_weeks"] == 8
+    assert preview.json()["goal_summary"]["target_time_s"] == 1500
+    assert preview.json()["goal_summary"]["goal_pace_sec_km"] == 300
 
     created = client.post(
         "/api/v1/plans",
-        json={"plan_type": "race_10k", "start_date": monday, "benchmark_distance_m": 5000, "benchmark_time_s": 1320, "days_per_week": 4},
+        json={
+            "plan_type": "race_5k",
+            "start_date": monday,
+            "vdot": 36.0,
+            "target_time_s": 1500,
+            "days_per_week": 4,
+        },
     )
     assert created.status_code == 201
     plan_data = created.json()
-    assert plan_data["plan_type"] == "race_10k"
+    assert plan_data["plan_type"] == "race_5k"
+    assert plan_data["goal_summary"]["target_time_s"] == 1500
 
-    first_run = next(w for wk in plan_data["weeks"] for w in wk["workouts"] if w["category"] == "run")
+    patched = client.patch(f"/api/v1/plans/{plan_data['id']}", json={"target_time_s": 1470})
+    assert patched.status_code == 200
+    assert patched.json()["goal_summary"]["target_time_s"] == 1470
+
+    first_run = next(w for wk in patched.json()["weeks"] for w in wk["workouts"] if w["category"] == "run")
 
     # 3) Watch card & .FIT workout export
     wc = client.get(f"/api/v1/workouts/{first_run['id']}/watch-card")

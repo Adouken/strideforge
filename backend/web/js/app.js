@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { esc, getAppVersion, state, todayISO } from "./format.js";
+import { esc, fmtPace, getAppVersion, parseTimeToSeconds, state, todayISO } from "./format.js";
 import { renderToday } from "./views/today.js";
 import { renderPlan } from "./views/plan.js";
 import { renderActivities } from "./views/activities.js";
@@ -327,18 +327,20 @@ export async function openPlanWizardModal() {
       </div>
       <div class="form-row">
         <label class="field">
-          <span>Start Date</span>
-          <input type="date" name="start_date" value="${todayISO()}" required />
-        </label>
-        <label class="field">
           <span>Target Race Date (or blank for default weeks)</span>
           <input type="date" name="race_date" />
         </label>
+        <label class="field">
+          <span>Goal Race Time (MM:SS or HH:MM:SS)</span>
+          <input type="text" name="target_time_str" id="wiz-goal-time" placeholder="e.g. 25:00 for 5K" />
+          <span class="muted" id="wiz-goal-pace-hint" style="font-size:11px;">Optional — paces bridge gradually from your current fitness toward this goal.</span>
+        </label>
       </div>
+      <div class="kpi-label" style="margin-top:4px;">Current Fitness (sets safe Week 1 paces)</div>
       <div class="form-row">
         <label class="field">
-          <span>Current VDOT (auto-gauged)</span>
-          <input type="number" name="vdot" step="0.5" min="20" max="85" value="${baseline.estimated_vdot}" />
+          <span>Start Date</span>
+          <input type="date" name="start_date" value="${todayISO()}" required />
         </label>
         <label class="field">
           <span>Starting Weekly km</span>
@@ -347,19 +349,23 @@ export async function openPlanWizardModal() {
       </div>
       <div class="form-row">
         <label class="field">
+          <span>Current VDOT (auto-gauged)</span>
+          <input type="number" name="vdot" step="0.5" min="20" max="85" value="${baseline.estimated_vdot}" />
+        </label>
+        <label class="field">
           <span>Or Recent Race / Benchmark</span>
           <select name="benchmark_distance_m">
-            <option value="">Use VDOT above</option>
+            <option value="">Use VDOT on left</option>
             <option value="5000">Recent 5K</option>
             <option value="10000">Recent 10K</option>
             <option value="21098">Recent Half Marathon</option>
           </select>
         </label>
-        <label class="field">
-          <span>Benchmark Time (MM:SS or HH:MM:SS)</span>
-          <input type="text" name="benchmark_time_str" placeholder="e.g. 23:30" />
-        </label>
       </div>
+      <label class="field">
+        <span>Recent Benchmark Time (if selected above, MM:SS or HH:MM:SS)</span>
+        <input type="text" name="benchmark_time_str" placeholder="e.g. 27:30" />
+      </label>
       <div class="form-row">
         <label class="field">
           <span>Runs per Week</span>
@@ -432,22 +438,34 @@ export async function openPlanWizardModal() {
         });
       });
 
+      const distMap = { race_5k: 5000, race_10k: 10000, race_10m: 16093.44, race_half: 21097.5, race_marathon: 42195 };
+      const goalInput = box.querySelector("#wiz-goal-time");
+      const typeSelect = box.querySelector('select[name="plan_type"]');
+      const hintEl = box.querySelector("#wiz-goal-pace-hint");
+      const updateGoalHint = () => {
+        const secs = parseTimeToSeconds(goalInput.value);
+        const distM = distMap[typeSelect.value];
+        if (secs && distM) {
+          hintEl.textContent = `Goal race pace: ${fmtPace(secs / (distM / 1000))} (Week 1 starts safely at your current fitness)`;
+        } else {
+          hintEl.textContent = "Optional — paces bridge gradually from your current fitness toward this goal.";
+        }
+      };
+      goalInput.addEventListener("input", updateGoalHint);
+      typeSelect.addEventListener("change", updateGoalHint);
+
       box.querySelector("#plan-wizard-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
-        let benchS = null;
-        const bStr = String(fd.get("benchmark_time_str") || "").trim();
-        if (fd.get("benchmark_distance_m") && bStr) {
-          const parts = bStr.split(":").map(Number);
-          if (parts.length === 2) benchS = parts[0] * 60 + parts[1];
-          else if (parts.length === 3) benchS = parts[0] * 3600 + parts[1] * 60 + parts[2];
-        }
+        const targetTimeS = parseTimeToSeconds(fd.get("target_time_str"));
+        const benchS = fd.get("benchmark_distance_m") ? parseTimeToSeconds(fd.get("benchmark_time_str")) : null;
         try {
           await api.createPlan({
             name: fd.get("name") || null,
             plan_type: fd.get("plan_type"),
             start_date: fd.get("start_date") || null,
             race_date: fd.get("race_date") || null,
+            target_time_s: targetTimeS,
             benchmark_distance_m: fd.get("benchmark_distance_m") ? Number(fd.get("benchmark_distance_m")) : null,
             benchmark_time_s: benchS,
             vdot: Number(fd.get("vdot") || 42),

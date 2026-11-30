@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..database import seed_defaults
+from ..engines.plan_generator import compute_goal_summary
 from ..engines.vdot import hr_zones, predict_race_time, race_predictions, training_paces
 from ..models import (
     Activity,
@@ -130,6 +131,7 @@ def serialize_plan(db: Session, plan: TrainingPlan) -> dict[str, Any]:
         "baseline_vdot": plan.baseline_vdot,
         "current_vdot": plan.current_vdot,
         "predicted_race_time_s": plan.predicted_race_time_s or predict_race_time(plan.current_vdot, plan.target_distance_m),
+        "goal_summary": compute_goal_summary(plan),
         "days_per_week": plan.days_per_week,
         "available_weekdays": json.loads(plan.available_weekdays_json or "[]"),
         "long_run_weekday": plan.long_run_weekday,
