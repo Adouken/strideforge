@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from ..models import AthleteProfile, PlanWeek, PlannedWorkout, TrainingPlan, new_id, utc_now_iso
+from .strength_library import build_strength_or_mobility_spec
 from .vdot import format_pace, predict_race_time, training_paces, vdot_from_performance
 
 PLAN_TYPE_SPECS: dict[str, dict[str, Any]] = {
@@ -552,6 +553,7 @@ def build_workouts_for_week(
     num_weeks: int,
     paces: dict[str, dict[str, int]],
     unit_system: str,
+    equipment_mode: str = "dumbbells",
 ) -> list[PlannedWorkout]:
     """Build PlannedWorkout ORM objects for a single PlanWeek."""
     avail = json.loads(plan.available_weekdays_json or "[0,1,3,5,6]")
@@ -616,6 +618,7 @@ def build_workouts_for_week(
         if strength_day is None:
             strength_day = next((d for d, s, _ in slots if s in {"easy", "easy_strides"}), run_days[0])
         s_date = (week_start + timedelta(days=strength_day)).isoformat()
+        s_spec = build_strength_or_mobility_spec("strength", week.week_number, week.phase, equipment_mode)
         workouts.append(
             PlannedWorkout(
                 id=new_id("wo"),
@@ -624,13 +627,13 @@ def build_workouts_for_week(
                 scheduled_date=s_date,
                 category="strength",
                 workout_type="strength",
-                title="Runner Strength & Stability",
-                subtitle="30 min · Single-leg, posterior chain & core",
-                description="1) Bulgarian Split Squats 3x8/leg · 2) Single-Leg RDL 3x10/leg · 3) Seated/Standing Calf Raises 3x15 · 4) Side Plank Hip Dips 3x12.",
+                title=s_spec["title"],
+                subtitle=s_spec["subtitle"],
+                description=s_spec["description"],
                 planned_distance_km=0.0,
-                planned_duration_min=30,
+                planned_duration_min=s_spec["duration_min"],
                 is_quality_session=False,
-                steps_json="[]",
+                steps_json=json.dumps(s_spec["exercises"]),
                 status="scheduled",
                 updated_at=now_iso,
             )
@@ -642,6 +645,7 @@ def build_workouts_for_week(
             plan.long_run_weekday,
         )
         m_date = (week_start + timedelta(days=mob_day)).isoformat()
+        m_spec = build_strength_or_mobility_spec("mobility", week.week_number, week.phase, equipment_mode)
         workouts.append(
             PlannedWorkout(
                 id=new_id("wo"),
@@ -650,13 +654,13 @@ def build_workouts_for_week(
                 scheduled_date=m_date,
                 category="mobility",
                 workout_type="mobility",
-                title="Runner Hip & Ankle Mobility",
-                subtitle="15 min · Recovery & range-of-motion flow",
-                description="90/90 Hip Switches · World's Greatest Stretch · Knee-to-Wall Ankle Dorsiflexion · Thoracic Openers · Foam Roll Calves & Glutes.",
+                title=m_spec["title"],
+                subtitle=m_spec["subtitle"],
+                description=m_spec["description"],
                 planned_distance_km=0.0,
-                planned_duration_min=15,
+                planned_duration_min=m_spec["duration_min"],
                 is_quality_session=False,
-                steps_json="[]",
+                steps_json=json.dumps(m_spec["exercises"]),
                 status="scheduled",
                 updated_at=now_iso,
             )
@@ -768,7 +772,14 @@ def generate_plan_bundle(
         week_objs.append(wk)
         eff_vdot = week_effective_vdot(vdot, goal_vdot, wk_num, raw_weeks)
         wk_paces = training_paces(eff_vdot)
-        wk_workouts = build_workouts_for_week(plan, wk, raw_weeks, wk_paces, profile.unit_system)
+        wk_workouts = build_workouts_for_week(
+            plan,
+            wk,
+            raw_weeks,
+            wk_paces,
+            profile.unit_system,
+            getattr(profile, "strength_equipment", "dumbbells"),
+        )
         # Do not schedule workouts strictly prior to requested start_d
         for wo in wk_workouts:
             if wo.scheduled_date >= start_d.isoformat():

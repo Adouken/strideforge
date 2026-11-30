@@ -17,6 +17,14 @@ const TAB_TITLES = {
 };
 
 let currentTab = "today";
+let activeModalTimer = null;
+
+function stopModalTimer() {
+  if (activeModalTimer) {
+    clearInterval(activeModalTimer);
+    activeModalTimer = null;
+  }
+}
 
 export function showToast(msg) {
   const box = document.getElementById("toast-container");
@@ -36,6 +44,7 @@ export function openModal(title, htmlContent, onMount) {
 }
 
 export function closeModal() {
+  stopModalTimer();
   document.getElementById("modal-backdrop").classList.add("hidden");
   document.getElementById("modal-body").innerHTML = "";
 }
@@ -94,6 +103,7 @@ async function renderCurrentTab() {
     openPlanWizardModal,
     openLogWorkoutModal,
     openWatchCardModal,
+    openStrengthSessionModal,
   };
   if (currentTab === "today") return renderToday(root, dash, ctx);
   if (currentTab === "plan") return renderPlan(root, dash, ctx);
@@ -284,6 +294,269 @@ export async function openWatchCardModal(workoutId) {
   } catch (err) {
     showToast(err.message);
   }
+}
+
+function playTimerChime() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ac = new Ctx();
+    [880, 1174].forEach((freq, idx) => {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.08, ac.currentTime + idx * 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + idx * 0.16 + 0.18);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(ac.currentTime + idx * 0.16);
+      osc.stop(ac.currentTime + idx * 0.16 + 0.2);
+    });
+  } catch {
+    // AudioContext blocked or unsupported
+  }
+}
+
+export async function openStrengthSessionModal(workoutId, initialEquipment = null) {
+  const unit = state.dashboard?.profile?.unit_system || "km";
+  const useLbs = unit === "mi";
+  const wtUnit = useLbs ? "lb" : "kg";
+  const toDisplayWt = (kg) => (kg === null || kg === undefined ? "" : String(Math.round((useLbs ? kg * 2.20462 : kg) * 2) / 2));
+  const toKg = (dispVal) => {
+    const num = Number(dispVal);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return useLbs ? Math.round((num / 2.20462) * 10) / 10 : Math.round(num * 10) / 10;
+  };
+  const parseDefaultReps = (repStr) => {
+    const m = String(repStr || "").match(/\d+/);
+    return m ? Number(m[0]) : 10;
+  };
+
+  let session;
+  try {
+    session = await api.getWorkoutSession(workoutId, initialEquipment || "");
+  } catch (err) {
+    showToast(err.message);
+    return;
+  }
+
+  const existingById = new Map((session.existing_log?.exercises || []).map((ex) => [ex.exercise_id, ex]));
+  const eqButtons = [
+    ["bodyweight", "🏠 At Home (Bodyweight)"],
+    ["dumbbells", "🏋️ Home Dumbbells"],
+    ["gym", "🏢 Full Gym"],
+  ]
+    .map(
+      ([k, lbl]) =>
+        `<button type="button" class="chip-toggle btn-eq-mode ${session.equipment_mode === k ? "active" : ""}" data-eq="${k}">${lbl}</button>`
+    )
+    .join("");
+
+  const renderSetRow = (exIdx, setIdx, ex, sData) => {
+    const wtHtml = ex.weighted
+      ? `<label style="display:flex;align-items:center;gap:4px;font-size:12px;">
+           <input type="number" step="0.5" min="0" class="set-wt" data-ex="${exIdx}" data-set="${setIdx}" value="${esc(sData.weightDisp)}" placeholder="${wtUnit}" style="width:70px;padding:6px 8px;border-radius:8px;border:1px solid var(--border-strong);background:rgba(255,255,255,0.05);color:var(--text);" />
+           <span class="muted">${wtUnit}</span>
+         </label>`
+      : "";
+    return `
+      <div class="set-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border);">
+        <span class="muted num" style="width:42px;font-size:12px;font-weight:700;">Set ${setIdx + 1}</span>
+        ${wtHtml}
+        <label style="display:flex;align-items:center;gap:4px;font-size:12px;">
+          <input type="number" min="0" max="500" class="set-reps" data-ex="${exIdx}" data-set="${setIdx}" value="${sData.reps ?? ""}" placeholder="reps" style="width:62px;padding:6px 8px;border-radius:8px;border:1px solid var(--border-strong);background:rgba(255,255,255,0.05);color:var(--text);" />
+          <span class="muted">${ex.hold_sec ? "s/reps" : "reps"}</span>
+        </label>
+        <label class="field-check" style="margin-left:auto;font-size:12px;">
+          <input type="checkbox" class="set-done" data-ex="${exIdx}" data-set="${setIdx}" ${sData.done ? "checked" : ""} /> Done
+        </label>
+      </div>
+    `;
+  };
+
+  const exercisesHtml = session.exercises
+    .map((ex, exIdx) => {
+      const prevLog = existingById.get(ex.exercise_id);
+      const hist = ex.history;
+      const defaultReps = parseDefaultReps(ex.reps);
+      const preWt = hist?.last_weight_kg ?? null;
+      const initialSets = prevLog?.sets?.length
+        ? prevLog.sets.map((s) => ({ weightDisp: toDisplayWt(s.weight_kg), reps: s.reps ?? defaultReps, done: s.done !== false }))
+        : Array.from({ length: ex.sets }, () => ({ weightDisp: toDisplayWt(preWt), reps: hist?.last_reps ?? defaultReps, done: true }));
+
+      const histBadge = hist
+        ? `<span class="badge badge-indigo num">Last: ${hist.last_weight_kg ? `${toDisplayWt(hist.last_weight_kg)} ${wtUnit} × ` : ""}${hist.last_reps ?? "—"} · PB: ${hist.best_weight_kg ? `${toDisplayWt(hist.best_weight_kg)} ${wtUnit}` : "BW"}</span>`
+        : `<span class="badge badge-muted">${ex.sets} × ${esc(ex.reps)}</span>`;
+
+      const timerTarget = ex.hold_sec || ex.rest_sec || 45;
+      return `
+        <div class="glass-card strength-ex-card" data-ex-idx="${exIdx}" style="padding:14px 16px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:700;font-size:14px;">${exIdx + 1}. ${esc(ex.name)}</div>
+              <div class="row-sub">${esc(ex.muscle_group)} · Target ${ex.sets} × ${esc(ex.reps)}</div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              ${histBadge}
+              <button type="button" class="btn btn-sm btn-start-timer" data-sec="${timerTarget}">⏱ ${timerTarget}s</button>
+            </div>
+          </div>
+          <p class="muted" style="font-size:12px;margin:6px 0 8px;">${esc(ex.cues)}</p>
+          <div class="sets-box">${initialSets.map((s, sIdx) => renderSetRow(exIdx, sIdx, ex, s)).join("")}</div>
+          <button type="button" class="btn btn-sm btn-add-set" data-ex-idx="${exIdx}" style="margin-top:8px;">+ Add Set</button>
+        </div>
+      `;
+    })
+    .join("");
+
+  openModal(
+    session.title,
+    `
+    <div class="list-stack">
+      <div class="weekday-chips" style="justify-content:space-between;">
+        <div class="weekday-chips">${eqButtons}</div>
+      </div>
+
+      <div class="insight-card" style="padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <div class="kpi-label">Rest / Hold Timer</div>
+          <div id="sf-timer-readout" class="num" style="font-size:22px;font-weight:800;">0:45</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${[30, 45, 60, 90].map((sec) => `<button type="button" class="chip-toggle btn-timer-preset" data-sec="${sec}">${sec}s</button>`).join("")}
+          <button type="button" class="btn btn-primary btn-sm" id="btn-timer-toggle">Start</button>
+          <button type="button" class="btn btn-sm" id="btn-timer-reset">Reset</button>
+        </div>
+      </div>
+
+      <form id="strength-session-form" class="stack-form">
+        <div class="list-stack">${exercisesHtml}</div>
+        <div class="form-row">
+          <label class="field">
+            <span>Duration (min)</span>
+            <input type="number" name="duration_min" min="5" max="240" value="${session.existing_log?.duration_min || session.duration_min}" required />
+          </label>
+          <label class="field">
+            <span>Effort RPE (1–10)</span>
+            <input type="number" name="rpe" min="1" max="10" value="${session.existing_log?.rpe ?? 6}" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Session Notes</span>
+          <textarea name="notes" rows="2" placeholder="Weights felt solid, tight hip loosened up...">${esc(session.existing_log?.notes || "")}</textarea>
+        </label>
+        <button type="submit" class="btn btn-primary btn-full">Finish &amp; Save Workout</button>
+      </form>
+    </div>
+    `,
+    (box) => {
+      let timerTotal = 45;
+      let timerLeft = 45;
+      const readout = box.querySelector("#sf-timer-readout");
+      const toggleBtn = box.querySelector("#btn-timer-toggle");
+
+      const updateTimerView = () => {
+        const m = Math.floor(timerLeft / 60);
+        const s = timerLeft % 60;
+        readout.textContent = `${m}:${String(s).padStart(2, "0")}`;
+      };
+
+      const startTimer = (seconds) => {
+        stopModalTimer();
+        timerTotal = seconds;
+        timerLeft = seconds;
+        updateTimerView();
+        toggleBtn.textContent = "Pause";
+        activeModalTimer = setInterval(() => {
+          timerLeft = Math.max(0, timerLeft - 1);
+          updateTimerView();
+          if (timerLeft === 0) {
+            stopModalTimer();
+            toggleBtn.textContent = "Start";
+            playTimerChime();
+            showToast("Timer finished!");
+          }
+        }, 1000);
+      };
+
+      box.querySelectorAll(".btn-timer-preset, .btn-start-timer").forEach((b) => {
+        b.addEventListener("click", () => startTimer(Number(b.dataset.sec || 45)));
+      });
+
+      toggleBtn.addEventListener("click", () => {
+        if (activeModalTimer) {
+          stopModalTimer();
+          toggleBtn.textContent = "Resume";
+        } else {
+          if (timerLeft <= 0) timerLeft = timerTotal;
+          startTimer(timerLeft);
+        }
+      });
+
+      box.querySelector("#btn-timer-reset").addEventListener("click", () => {
+        stopModalTimer();
+        timerLeft = timerTotal;
+        updateTimerView();
+        toggleBtn.textContent = "Start";
+      });
+
+      box.querySelectorAll(".btn-eq-mode").forEach((b) => {
+        b.addEventListener("click", () => openStrengthSessionModal(workoutId, b.dataset.eq));
+      });
+
+      box.querySelectorAll(".btn-add-set").forEach((b) => {
+        b.addEventListener("click", () => {
+          const exIdx = Number(b.dataset.exIdx);
+          const card = box.querySelector(`.strength-ex-card[data-ex-idx="${exIdx}"]`);
+          const setsBox = card.querySelector(".sets-box");
+          const nextIdx = setsBox.querySelectorAll(".set-row").length;
+          const prevWt = setsBox.querySelector(".set-wt:last-of-type")?.value ?? "";
+          const prevReps = setsBox.querySelector(".set-reps:last-of-type")?.value ?? "10";
+          setsBox.insertAdjacentHTML(
+            "beforeend",
+            renderSetRow(exIdx, nextIdx, session.exercises[exIdx], { weightDisp: prevWt, reps: prevReps, done: true })
+          );
+        });
+      });
+
+      box.querySelector("#strength-session-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const exercisesPayload = session.exercises.map((ex, exIdx) => {
+          const card = box.querySelector(`.strength-ex-card[data-ex-idx="${exIdx}"]`);
+          const sets = Array.from(card.querySelectorAll(".set-row")).map((row) => {
+            const wtInp = row.querySelector(".set-wt");
+            const repInp = row.querySelector(".set-reps");
+            const doneInp = row.querySelector(".set-done");
+            return {
+              weight_kg: wtInp ? toKg(wtInp.value) : null,
+              reps: repInp && repInp.value !== "" ? Number(repInp.value) : null,
+              done: Boolean(doneInp?.checked),
+            };
+          });
+          return { exercise_id: ex.exercise_id, name: ex.name, sets };
+        });
+
+        try {
+          const res = await api.completeStrengthSession(workoutId, {
+            equipment_mode: session.equipment_mode,
+            template_key: session.template_key,
+            duration_min: Number(fd.get("duration_min") || session.duration_min),
+            rpe: fd.get("rpe") ? Number(fd.get("rpe")) : null,
+            exercises: exercisesPayload,
+            notes: fd.get("notes") || "",
+          });
+          closeModal();
+          const volTxt = res.total_volume_kg > 0 ? ` · ${Math.round(useLbs ? res.total_volume_kg * 2.20462 : res.total_volume_kg)} ${wtUnit} volume` : "";
+          showToast(`Saved ${res.completed_sets} sets${volTxt}!`);
+          await refreshDashboard();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+  );
 }
 
 export async function openPlanWizardModal() {

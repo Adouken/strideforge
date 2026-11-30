@@ -46,6 +46,7 @@ def serialize_profile(profile: AthleteProfile) -> dict[str, Any]:
         "vdot_source": profile.vdot_source,
         "easy_target_mode": profile.easy_target_mode,
         "treadmill_incline_pct": profile.treadmill_incline_pct,
+        "strength_equipment": getattr(profile, "strength_equipment", "dumbbells"),
         "intervals_athlete_id": profile.intervals_athlete_id,
         "intervals_configured": bool(profile.intervals_api_key.strip()),
         "intervals_auto_sync": profile.intervals_auto_sync,

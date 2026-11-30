@@ -164,7 +164,14 @@ def reconfigure_plan(
 
         eff_vdot = week_effective_vdot(plan.current_vdot, goal_vdot, wk.week_number, num_weeks)
         wk_paces = training_paces(eff_vdot)
-        rebuilt = build_workouts_for_week(plan, wk, num_weeks, wk_paces, profile.unit_system)
+        rebuilt = build_workouts_for_week(
+            plan,
+            wk,
+            num_weeks,
+            wk_paces,
+            profile.unit_system,
+            getattr(profile, "strength_equipment", "dumbbells"),
+        )
         for wo in rebuilt:
             if wo.scheduled_date >= today_iso:
                 db.add(wo)

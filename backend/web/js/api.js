@@ -54,6 +54,13 @@ export const api = {
   setWorkoutStatus: (id, action) => request(`/api/v1/workouts/${id}/status`, { method: "POST", body: { action } }),
   toggleTreadmill: (id, treadmill_mode) => request(`/api/v1/workouts/${id}/treadmill`, { method: "PATCH", body: { treadmill_mode } }),
   getWatchCard: (id) => request(`/api/v1/workouts/${id}/watch-card`),
+  getWorkoutSession: (id, equipment = "") =>
+    request(`/api/v1/workouts/${id}/session${equipment ? `?equipment=${encodeURIComponent(equipment)}` : ""}`),
+  completeStrengthSession: (id, body) =>
+    request(`/api/v1/workouts/${id}/complete-strength`, { method: "POST", body }),
+  getStrengthLibrary: (equipment = "") =>
+    request(`/api/v1/strength/library${equipment ? `?equipment=${encodeURIComponent(equipment)}` : ""}`),
+  getStrengthHistory: () => request("/api/v1/strength/history"),
 
   addLifeEvent: (planId, body) => request(`/api/v1/plans/${planId}/life-events`, { method: "POST", body }),
   deleteLifeEvent: (eventId) => request(`/api/v1/life-events/${eventId}`, { method: "DELETE" }),
