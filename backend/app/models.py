@@ -177,6 +177,7 @@ class Activity(Base):
     elevation_gain_m: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
     avg_cadence: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
     splits_json: Mapped[str] = mapped_column(EncryptedText, default="[]")
+    laps_json: Mapped[str] = mapped_column(EncryptedText, default="[]", server_default="[]")
     hr_series_json: Mapped[str] = mapped_column(EncryptedText, default="[]")
     training_load: Mapped[float] = mapped_column(EncryptedFloat, default=0.0)
     rpe: Mapped[int | None] = mapped_column(EncryptedInt, nullable=True)

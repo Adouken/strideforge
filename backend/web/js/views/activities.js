@@ -1,109 +1,7 @@
 import { api } from "../api.js";
-import { renderHRSeriesSVG, renderSplitsBarHTML } from "../charts.js";
 import { esc, fmtDate, fmtDistFromMeters, fmtDuration, fmtPace, sportIcon, state } from "../format.js";
 
 let activeFilter = "all";
-
-function openEditActivityModal(act, shoes, ctx) {
-  const shoeOpts = [
-    `<option value="">None</option>`,
-    ...shoes.map((s) => `<option value="${esc(s.id)}" ${act.shoe_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`),
-  ].join("");
-
-  ctx.openModal(
-    `Activity Details · ${act.name}`,
-    `
-    <div class="list-stack">
-      <div class="row-sub">
-        <span>${fmtDate(act.local_date)}</span>
-        ${act.distance_m > 0 ? `<span>${fmtDistFromMeters(act.distance_m, { decimals: 2 })}</span>` : ""}
-        <span>${fmtDuration(act.duration_s)}</span>
-        ${act.avg_pace_sec_km ? `<span>${fmtPace(act.avg_pace_sec_km)}</span>` : ""}
-        ${act.avg_hr ? `<span>Avg HR ${Math.round(act.avg_hr)} bpm</span>` : ""}
-        ${act.max_hr ? `<span>Max HR ${Math.round(act.max_hr)} bpm</span>` : ""}
-        <span>Load ${Math.round(act.training_load)}</span>
-      </div>
-      ${act.ai_debrief ? `<div class="insight-card" style="padding:10px 12px;font-size:13px;"><b>Coach Debrief:</b> ${esc(act.ai_debrief)}</div>` : ""}
-      ${renderHRSeriesSVG(act.hr_series, act.avg_hr, act.max_hr)}
-      ${renderSplitsBarHTML(act.splits)}
-      <form id="edit-act-form" class="stack-form">
-        <div class="form-row">
-          <label class="field">
-            <span>RPE (1–10)</span>
-            <input type="number" name="rpe" min="1" max="10" value="${act.rpe ?? ""}" />
-          </label>
-          <label class="field">
-            <span>Soreness (0–5)</span>
-            <input type="number" name="soreness_score" min="0" max="5" value="${act.soreness_score ?? ""}" />
-          </label>
-        </div>
-        <div class="form-row">
-          <label class="field">
-            <span>Feel</span>
-            <select name="feel">
-              ${["", "great", "good", "ok", "tired", "sore"].map((f) => `<option value="${f}" ${act.feel === f ? "selected" : ""}>${f || "Unspecified"}</option>`).join("")}
-            </select>
-          </label>
-          <label class="field">
-            <span>Shoe</span>
-            <select name="shoe_id">${shoeOpts}</select>
-          </label>
-        </div>
-        <label class="field">
-          <span>Notes</span>
-          <textarea name="notes" rows="2">${esc(act.notes || "")}</textarea>
-        </label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="submit" class="btn btn-primary" style="flex:1;">Save Check-In</button>
-          <button type="button" class="btn btn-indigo" id="btn-gen-debrief">✦ Coach Debrief</button>
-          <button type="button" class="btn btn-danger" id="btn-del-act">Delete</button>
-        </div>
-      </form>
-    </div>
-    `,
-    (box) => {
-      box.querySelector("#edit-act-form").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        try {
-          await api.updateActivity(act.id, {
-            rpe: fd.get("rpe") ? Number(fd.get("rpe")) : null,
-            soreness_score: fd.get("soreness_score") ? Number(fd.get("soreness_score")) : null,
-            feel: fd.get("feel") || null,
-            shoe_id: fd.get("shoe_id") || "",
-            notes: fd.get("notes") || "",
-          });
-          ctx.closeModal();
-          ctx.showToast("Activity updated");
-          state.activities = null;
-          await ctx.refreshDashboard();
-        } catch (err) {
-          ctx.showToast(err.message);
-        }
-      });
-
-      box.querySelector("#btn-gen-debrief").addEventListener("click", async () => {
-        try {
-          const res = await api.coachDebrief(act.id);
-          ctx.showToast(res.debrief);
-          ctx.closeModal();
-          state.activities = null;
-          await ctx.refreshDashboard();
-        } catch (err) {
-          ctx.showToast(err.message);
-        }
-      });
-
-      box.querySelector("#btn-del-act").addEventListener("click", async () => {
-        await api.deleteActivity(act.id);
-        ctx.closeModal();
-        ctx.showToast("Activity deleted");
-        state.activities = null;
-        await ctx.refreshDashboard();
-      });
-    }
-  );
-}
 
 export async function renderActivities(root, dash, ctx) {
   if (!state.activities) {
@@ -201,9 +99,8 @@ export async function renderActivities(root, dash, ctx) {
     });
   });
 
-  const byId = new Map(acts.map((a) => [a.id, a]));
   root.querySelectorAll(".act-row").forEach((el) => {
-    el.addEventListener("click", () => openEditActivityModal(byId.get(el.dataset.id), dash.shoes || [], ctx));
+    el.addEventListener("click", () => ctx.openActivityDetailModal(el.dataset.id));
   });
 
   const dz = root.querySelector("#health-dropzone");

@@ -104,7 +104,7 @@ export function renderToday(root, dash, ctx) {
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" id="btn-hero-log">✓ Log &amp; Complete</button>
+            ${focusWo.matched_activity_id ? `<button class="btn btn-primary btn-sm" id="btn-hero-metrics">📊 View Run Metrics</button>` : `<button class="btn btn-primary btn-sm" id="btn-hero-log">✓ Log &amp; Complete</button>`}
             <button class="btn btn-sm" id="btn-hero-watch">⌚ Watch Card</button>
             <a class="btn btn-sm" href="/api/v1/workouts/${esc(focusWo.id)}/export.fit" download>⬇ .FIT</a>
             <button class="btn btn-sm" id="btn-hero-treadmill">${focusWo.treadmill_mode ? "🏃 Outdoor Mode" : "🎚 Treadmill Mode"}</button>
@@ -215,7 +215,7 @@ export function renderToday(root, dash, ctx) {
         .slice(0, 6)
         .map(
           (a) => `
-          <div class="row-item">
+          <div class="row-item today-act-row" data-id="${esc(a.id)}" style="cursor:pointer;">
             <div class="row-left">
               <div style="font-size:20px;">${sportIcon(a.sport_type)}</div>
               <div>
@@ -231,6 +231,7 @@ export function renderToday(root, dash, ctx) {
             </div>
             <div class="row-right">
               ${a.compliance_score ? `<span class="badge badge-emerald num">${Math.round(a.compliance_score)}% match</span>` : `<span class="badge badge-muted num">Load ${Math.round(a.training_load)}</span>`}
+              <span class="muted" style="font-size:15px;">›</span>
             </div>
           </div>
         `
@@ -271,6 +272,7 @@ export function renderToday(root, dash, ctx) {
   });
 
   if (focusWo) {
+    root.querySelector("#btn-hero-metrics")?.addEventListener("click", () => ctx.openActivityDetailModal(focusWo.matched_activity_id));
     root.querySelector("#btn-hero-log")?.addEventListener("click", () => ctx.openLogWorkoutModal(focusWo));
     root.querySelector("#btn-hero-watch")?.addEventListener("click", () => ctx.openWatchCardModal(focusWo.id));
     root.querySelector("#btn-hero-treadmill")?.addEventListener("click", async () => {
@@ -287,6 +289,10 @@ export function renderToday(root, dash, ctx) {
       }
     });
   }
+
+  root.querySelectorAll(".today-act-row").forEach((row) => {
+    row.addEventListener("click", () => ctx.openActivityDetailModal(row.dataset.id));
+  });
 
   root.querySelectorAll(".btn-accept-prop").forEach((btn) => {
     btn.addEventListener("click", async () => {

@@ -1,4 +1,4 @@
-import { esc, fmtPace } from "./format.js";
+import { esc, fmtDuration, fmtPace } from "./format.js";
 
 export function renderStepProfileSVG(steps, height = 56) {
   if (!Array.isArray(steps) || !steps.length) return "";
@@ -183,6 +183,116 @@ export function renderHRSeriesSVG(hrSeries, avgHr = null, maxHr = null) {
         <text x="${Math.round(W * 0.4)}" y="${H - 4}" fill="#F87171" font-size="10">Avg ${avgDisp} bpm</text>
         <text x="${W - padX}" y="${H - 4}" text-anchor="end" fill="#FCA5A5" font-size="10">Max ${maxDisp} bpm</text>
       </svg>
+    </div>
+  `;
+}
+
+const HR_ZONE_COLORS = ["#94A3B8", "#14B8A6", "#10B981", "#F59E0B", "#EF4444"];
+
+export function renderHRZonesBarHTML(zonesBreakdown) {
+  if (!Array.isArray(zonesBreakdown) || !zonesBreakdown.length) return "";
+  const active = zonesBreakdown.filter((z) => Number(z.pct || 0) > 0);
+  if (!active.length) return "";
+
+  const segments = zonesBreakdown
+    .map((z, idx) => {
+      const pct = Number(z.pct || 0);
+      if (pct <= 0) return "";
+      const color = HR_ZONE_COLORS[idx] || "#6366F1";
+      return `<div style="width:${pct}%;height:100%;background:${color};" title="${esc(z.name)}: ${pct}% (${fmtDuration(z.seconds)})"></div>`;
+    })
+    .join("");
+
+  const legend = zonesBreakdown
+    .map((z, idx) => {
+      const color = HR_ZONE_COLORS[idx] || "#6366F1";
+      return `
+        <span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,0.04);border:1px solid var(--border);">
+          <span style="width:7px;height:7px;border-radius:50%;background:${color};display:inline-block;"></span>
+          <span>Z${z.zone}</span>
+          <span class="num muted">${Number(z.pct || 0).toFixed(0)}% · ${fmtDuration(z.seconds || 0)}</span>
+        </span>
+      `;
+    })
+    .join("");
+
+  return `
+    <div style="margin-top:6px;">
+      <div class="kpi-label" style="margin-bottom:5px;">Time in Heart Rate Zones</div>
+      <div style="display:flex;width:100%;height:10px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,0.06);">${segments}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">${legend}</div>
+    </div>
+  `;
+}
+
+export function renderSplitsTableHTML(splits, hrZones = []) {
+  if (!Array.isArray(splits) || !splits.length) return "";
+  const paces = splits.map((s) => Number(s.pace_sec_km || 0)).filter((p) => p > 0);
+  if (!paces.length) return "";
+  const maxP = Math.max(...paces);
+  const minP = Math.min(...paces);
+  const hasElev = splits.some((s) => Number(s.elev_gain_m || 0) > 0 || Number(s.elev_loss_m || 0) > 0);
+
+  const colorForHr = (bpm) => {
+    if (!bpm || !Array.isArray(hrZones) || hrZones.length < 5) return "#F87171";
+    const val = Number(bpm);
+    for (let i = 4; i >= 0; i--) {
+      if (val >= Number(hrZones[i].min_bpm || 999)) return HR_ZONE_COLORS[i];
+    }
+    return HR_ZONE_COLORS[0];
+  };
+
+  const rows = splits
+    .map((s) => {
+      const p = Number(s.pace_sec_km || maxP);
+      const pct = maxP === minP ? 80 : 42 + ((maxP - p) / (maxP - minP)) * 58;
+      const isFastest = paces.length > 1 && Math.abs(p - minP) < 0.2;
+      const lbl = s.label || `Km ${s.split}`;
+      const hr = s.avg_hr ? Math.round(s.avg_hr) : null;
+      const hrMaxTip = s.max_hr ? ` title="Max ${Math.round(s.max_hr)} bpm"` : "";
+      const elevGain = Math.round(s.elev_gain_m || 0);
+      const elevLoss = Math.round(s.elev_loss_m || 0);
+      const elevTxt = elevGain || elevLoss ? `+${elevGain}m${elevLoss ? ` / -${elevLoss}m` : ""}` : "—";
+
+      return `
+        <tr>
+          <td class="num" style="font-weight:600;white-space:nowrap;">${esc(lbl)}</td>
+          <td style="min-width:135px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="progress-track" style="flex:1;height:7px;">
+                <div class="progress-fill" style="width:${pct.toFixed(0)}%;background:${isFastest ? "#34D399" : "var(--emerald)"};"></div>
+              </div>
+              <span class="num ${isFastest ? "emerald" : ""}" style="font-weight:${isFastest ? "700" : "600"};min-width:66px;text-align:right;">${esc(fmtPace(p))}${isFastest ? " ★" : ""}</span>
+            </div>
+          </td>
+          <td class="num muted" style="white-space:nowrap;">${s.duration_s ? esc(fmtDuration(s.duration_s)) : "—"}</td>
+          <td class="num" style="white-space:nowrap;"${hrMaxTip}>
+            ${
+              hr
+                ? `<span style="display:inline-flex;align-items:center;gap:5px;"><span style="width:7px;height:7px;border-radius:50%;background:${colorForHr(hr)};display:inline-block;"></span>${hr} bpm</span>`
+                : `<span class="muted">—</span>`
+            }
+          </td>
+          ${hasElev ? `<td class="num muted" style="white-space:nowrap;">${esc(elevTxt)}</td>` : ""}
+        </tr>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Split</th>
+            <th>Pace</th>
+            <th>Time</th>
+            <th>Avg HR</th>
+            ${hasElev ? "<th>Elev</th>" : ""}
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
     </div>
   `;
 }

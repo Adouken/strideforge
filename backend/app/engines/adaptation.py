@@ -25,12 +25,40 @@ from .vdot import format_duration, format_pace, predict_race_time, training_pace
 
 
 def _best_work_pace_from_splits(activity: Activity, workout: PlannedWorkout) -> float | None:
-    """For interval workouts, estimate work-interval pace from fastest qualifying splits."""
+    """For interval workouts, estimate work-interval pace from laps or fastest qualifying splits."""
+    if workout.workout_type not in {"intervals", "hills"}:
+        return activity.avg_pace_sec_km
+
+    try:
+        laps = json.loads(getattr(activity, "laps_json", "[]") or "[]")
+    except json.JSONDecodeError:
+        laps = []
     try:
         splits = json.loads(activity.splits_json or "[]")
     except json.JSONDecodeError:
         splits = []
-    if not splits or workout.workout_type not in {"intervals", "hills"}:
+
+    if isinstance(laps, list) and laps:
+        work_paces = [
+            float(lap["pace_sec_km"])
+            for lap in laps
+            if isinstance(lap, dict)
+            and str(lap.get("type") or "").upper() == "WORK"
+            and lap.get("pace_sec_km")
+            and float(lap["pace_sec_km"]) > 120
+        ]
+        if len(work_paces) >= 2:
+            return mean(work_paces)
+        lap_paces = [
+            float(lap["pace_sec_km"])
+            for lap in laps
+            if isinstance(lap, dict) and lap.get("pace_sec_km") and float(lap["pace_sec_km"]) > 120
+        ]
+        if len(lap_paces) >= 3:
+            lap_paces.sort()
+            return mean(lap_paces[: max(2, len(lap_paces) // 2)])
+
+    if not splits:
         return activity.avg_pace_sec_km
 
     paces = [

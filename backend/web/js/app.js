@@ -1,5 +1,19 @@
 import { api } from "./api.js";
-import { esc, fmtPace, getAppVersion, parseTimeToSeconds, state, todayISO } from "./format.js";
+import { renderHRSeriesSVG, renderHRZonesBarHTML, renderSplitsTableHTML } from "./charts.js";
+import {
+  esc,
+  fmtDate,
+  fmtDist,
+  fmtDistFromMeters,
+  fmtDuration,
+  fmtPace,
+  fmtPaceRange,
+  getAppVersion,
+  parseTimeToSeconds,
+  sportIcon,
+  state,
+  todayISO,
+} from "./format.js";
 import { renderToday } from "./views/today.js";
 import { renderPlan } from "./views/plan.js";
 import { renderActivities } from "./views/activities.js";
@@ -105,6 +119,7 @@ async function renderCurrentTab() {
     openWatchCardModal,
     openStrengthSessionModal,
     openHealthCheckinModal,
+    openActivityDetailModal,
   };
   if (currentTab === "today") return renderToday(root, dash, ctx);
   if (currentTab === "plan") return renderPlan(root, dash, ctx);
@@ -289,6 +304,203 @@ export function openLogWorkoutModal(presetWorkout = null) {
         } catch (err) {
           showToast(err.message);
         }
+      });
+    }
+  );
+}
+
+export async function openActivityDetailModal(activityId) {
+  let act = null;
+  try {
+    act = await api.getActivity(activityId);
+  } catch (err) {
+    showToast(err.message || "Failed to load workout metrics");
+    return;
+  }
+
+  const dash = state.dashboard || {};
+  const profile = dash.profile || {};
+  const shoes = dash.shoes || [];
+  const shoeOpts = [
+    `<option value="">None</option>`,
+    ...shoes.map((s) => `<option value="${esc(s.id)}" ${act.shoe_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`),
+  ].join("");
+
+  const cadVal = act.avg_cadence ? (act.avg_cadence < 120 ? Math.round(act.avg_cadence * 2) : Math.round(act.avg_cadence)) : null;
+  const isIcu = String(act.external_uid || "").startsWith("icu-");
+  const hasSplits = Array.isArray(act.splits) && act.splits.length > 0;
+  const hasLaps = Array.isArray(act.laps) && act.laps.length > 0;
+  const showSplitTabs = hasSplits && hasLaps && JSON.stringify(act.splits) !== JSON.stringify(act.laps);
+  let activeSplitMode = hasSplits ? "splits" : "laps";
+
+  const metricsGrid = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:10px;">
+      ${act.distance_m > 0 ? `<div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;"><span class="kpi-label">Distance</span><span class="num" style="font-size:17px;font-weight:700;">${fmtDistFromMeters(act.distance_m, { decimals: 2 })}</span></div>` : ""}
+      <div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;"><span class="kpi-label">Time</span><span class="num" style="font-size:17px;font-weight:700;">${fmtDuration(act.duration_s)}</span></div>
+      ${act.avg_pace_sec_km ? `<div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;"><span class="kpi-label">Avg Pace</span><span class="num emerald" style="font-size:17px;font-weight:700;">${fmtPace(act.avg_pace_sec_km)}</span></div>` : ""}
+      ${act.avg_hr ? `<div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;"><span class="kpi-label">Avg / Max HR</span><span class="num" style="font-size:17px;font-weight:700;">${Math.round(act.avg_hr)}${act.max_hr ? ` / ${Math.round(act.max_hr)}` : ""} <span class="muted" style="font-size:11px;">bpm</span></span></div>` : ""}
+      ${act.elevation_gain_m ? `<div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;"><span class="kpi-label">Elevation</span><span class="num" style="font-size:17px;font-weight:700;">+${Math.round(act.elevation_gain_m)} m</span></div>` : ""}
+      ${cadVal ? `<div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;"><span class="kpi-label">Cadence</span><span class="num" style="font-size:17px;font-weight:700;">${cadVal} spm</span></div>` : ""}
+      ${act.active_kcal ? `<div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;"><span class="kpi-label">Calories</span><span class="num" style="font-size:17px;font-weight:700;">${Math.round(act.active_kcal)} kcal</span></div>` : ""}
+      <div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;"><span class="kpi-label">Load</span><span class="num indigo" style="font-size:17px;font-weight:700;">${Math.round(act.training_load)}</span></div>
+    </div>
+  `;
+
+  const mw = act.matched_workout;
+  const matchedCard = mw
+    ? `
+      <div style="border:1px solid rgba(16,185,129,0.28);background:rgba(16,185,129,0.06);border-radius:12px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:12px;font-weight:700;">Matched Plan: ${esc(mw.title)}</div>
+          <div class="row-sub" style="margin-top:2px;">
+            <span>Target ${mw.planned_distance_km > 0 ? fmtDist(mw.planned_distance_km) : ""} @ ${esc(fmtPaceRange(mw.target_pace_fast_sec_km, mw.target_pace_slow_sec_km))}</span>
+            ${
+              act.pace_delta_pct !== null && act.pace_delta_pct !== undefined
+                ? `<span class="num">${act.pace_delta_pct <= 0 ? `${Math.abs(act.pace_delta_pct).toFixed(1)}% faster` : `+${act.pace_delta_pct.toFixed(1)}% slower`}</span>`
+                : ""
+            }
+          </div>
+        </div>
+        ${act.compliance_score ? `<span class="badge badge-emerald num">${Math.round(act.compliance_score)}% match</span>` : ""}
+      </div>
+    `
+    : "";
+
+  const initialSplitsList = activeSplitMode === "splits" ? act.splits : act.laps;
+  const splitsTableHtml = initialSplitsList?.length
+    ? renderSplitsTableHTML(initialSplitsList, act.hr_zones_breakdown)
+    : `<div class="muted" style="font-size:12px;">${isIcu ? "No per-km split stream pulled yet — tap Refresh Splits &amp; HR below." : "No per-km split breakdown recorded for this session."}</div>`;
+
+  openModal(
+    `${sportIcon(act.sport_type)} ${act.name}`,
+    `
+    <div class="list-stack">
+      <div class="row-sub">
+        <span>${fmtDate(act.local_date)}</span>
+        <span class="badge badge-muted">${esc(act.sport_type)}</span>
+        <span class="badge badge-muted">${esc(act.source.replaceAll("_", " "))}</span>
+        ${act.is_indoor ? `<span class="badge badge-indigo">Indoor / Treadmill</span>` : ""}
+      </div>
+      ${metricsGrid}
+      ${matchedCard}
+      ${renderHRSeriesSVG(act.hr_series, act.avg_hr, act.max_hr)}
+      ${renderHRZonesBarHTML(act.hr_zones_breakdown)}
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <div class="kpi-label">Splits &amp; Heart Rate per Km</div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            ${
+              showSplitTabs
+                ? `<button type="button" class="chip-toggle btn-split-tab active" data-split-mode="splits">Per Km (${act.splits.length})</button>
+                   <button type="button" class="chip-toggle btn-split-tab" data-split-mode="laps">Intervals (${act.laps.length})</button>`
+                : ""
+            }
+            ${isIcu && profile.intervals_configured ? `<button type="button" class="btn btn-indigo btn-sm" id="btn-refresh-telemetry">↻ Refresh Splits &amp; HR</button>` : ""}
+          </div>
+        </div>
+        <div id="act-splits-container">${splitsTableHtml}</div>
+      </div>
+      ${act.ai_debrief ? `<div class="insight-card" style="padding:10px 12px;font-size:13px;"><b>Coach Debrief:</b> ${esc(act.ai_debrief)}</div>` : ""}
+      <form id="edit-act-form" class="stack-form" style="border-top:1px solid var(--border);padding-top:12px;">
+        <div class="kpi-label">Post-Workout Check-In</div>
+        <div class="form-row">
+          <label class="field">
+            <span>RPE (1–10)</span>
+            <input type="number" name="rpe" min="1" max="10" value="${act.rpe ?? ""}" />
+          </label>
+          <label class="field">
+            <span>Soreness (0–5)</span>
+            <input type="number" name="soreness_score" min="0" max="5" value="${act.soreness_score ?? ""}" />
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Feel</span>
+            <select name="feel">
+              ${["", "great", "good", "ok", "tired", "sore"].map((f) => `<option value="${f}" ${act.feel === f ? "selected" : ""}>${f || "Unspecified"}</option>`).join("")}
+            </select>
+          </label>
+          <label class="field">
+            <span>Shoe</span>
+            <select name="shoe_id">${shoeOpts}</select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Notes</span>
+          <textarea name="notes" rows="2">${esc(act.notes || "")}</textarea>
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="submit" class="btn btn-primary" style="flex:1;">Save Check-In</button>
+          <button type="button" class="btn btn-indigo" id="btn-gen-debrief">✦ Coach Debrief</button>
+          <button type="button" class="btn btn-danger" id="btn-del-act">Delete</button>
+        </div>
+      </form>
+    </div>
+    `,
+    (box) => {
+      box.querySelectorAll(".btn-split-tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeSplitMode = btn.dataset.splitMode;
+          box.querySelectorAll(".btn-split-tab").forEach((b) => b.classList.toggle("active", b === btn));
+          const list = activeSplitMode === "splits" ? act.splits : act.laps;
+          box.querySelector("#act-splits-container").innerHTML = renderSplitsTableHTML(list, act.hr_zones_breakdown);
+        });
+      });
+
+      box.querySelector("#btn-refresh-telemetry")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "Pulling…";
+        try {
+          await api.refreshActivityTelemetry(act.id);
+          state.activities = null;
+          showToast("Updated splits & heart rate metrics");
+          await openActivityDetailModal(act.id);
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "↻ Refresh Splits & HR";
+          showToast(err.message);
+        }
+      });
+
+      box.querySelector("#edit-act-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const rawSore = String(fd.get("soreness_score") ?? "").trim();
+        try {
+          await api.updateActivity(act.id, {
+            rpe: fd.get("rpe") ? Number(fd.get("rpe")) : null,
+            soreness_score: rawSore !== "" ? Number(rawSore) : null,
+            feel: fd.get("feel") || null,
+            shoe_id: fd.get("shoe_id") || "",
+            notes: fd.get("notes") || "",
+          });
+          closeModal();
+          showToast("Activity updated");
+          state.activities = null;
+          await refreshDashboard();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+
+      box.querySelector("#btn-gen-debrief").addEventListener("click", async () => {
+        try {
+          const res = await api.coachDebrief(act.id);
+          showToast(res.debrief);
+          state.activities = null;
+          await openActivityDetailModal(act.id);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+
+      box.querySelector("#btn-del-act").addEventListener("click", async () => {
+        await api.deleteActivity(act.id);
+        closeModal();
+        showToast("Activity deleted");
+        state.activities = null;
+        await refreshDashboard();
       });
     }
   );

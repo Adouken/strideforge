@@ -175,15 +175,85 @@ def serialize_plan(db: Session, plan: TrainingPlan) -> dict[str, Any]:
     }
 
 
-def serialize_activity(act: Activity) -> dict[str, Any]:
+def compute_hr_zones_breakdown(
+    hr_series: list[float],
+    duration_s: int,
+    max_hr: int,
+    resting_hr: int,
+) -> list[dict[str, Any]]:
+    """Bucket a heart-rate sample series into Z1-Z5 Karvonen zones."""
+    vals = [float(v) for v in hr_series if isinstance(v, (int, float)) and v > 0]
+    if len(vals) < 3:
+        return []
+
+    zones = hr_zones(max_hr, resting_hr)
+    counts = [0, 0, 0, 0, 0]
+    for bpm in vals:
+        if bpm < float(zones[1]["min_bpm"]):
+            counts[0] += 1
+        elif bpm < float(zones[2]["min_bpm"]):
+            counts[1] += 1
+        elif bpm < float(zones[3]["min_bpm"]):
+            counts[2] += 1
+        elif bpm < float(zones[4]["min_bpm"]):
+            counts[3] += 1
+        else:
+            counts[4] += 1
+
+    total = len(vals)
+    dur_total = max(0, int(duration_s or 0))
+    return [
+        {
+            "zone": zones[i]["zone"],
+            "name": zones[i]["name"],
+            "min_bpm": zones[i]["min_bpm"],
+            "max_bpm": zones[i]["max_bpm"],
+            "pct": round(100.0 * counts[i] / total, 1),
+            "seconds": int(round(dur_total * counts[i] / total)),
+        }
+        for i in range(5)
+    ]
+
+
+def serialize_activity(
+    act: Activity,
+    profile: AthleteProfile | None = None,
+    matched_workout: PlannedWorkout | None = None,
+) -> dict[str, Any]:
     try:
         splits = json.loads(act.splits_json or "[]")
     except json.JSONDecodeError:
         splits = []
     try:
+        laps = json.loads(getattr(act, "laps_json", "[]") or "[]")
+    except json.JSONDecodeError:
+        laps = []
+    try:
         hr_series = json.loads(act.hr_series_json or "[]")
     except json.JSONDecodeError:
         hr_series = []
+
+    zones_breakdown = (
+        compute_hr_zones_breakdown(hr_series, act.duration_s, profile.max_hr, profile.resting_hr)
+        if profile is not None
+        else []
+    )
+    matched_summary = (
+        {
+            "id": matched_workout.id,
+            "title": matched_workout.title,
+            "workout_type": matched_workout.workout_type,
+            "scheduled_date": matched_workout.scheduled_date,
+            "planned_distance_km": matched_workout.planned_distance_km,
+            "planned_duration_min": matched_workout.planned_duration_min,
+            "target_pace_sec_km": matched_workout.target_pace_sec_km,
+            "target_pace_fast_sec_km": matched_workout.target_pace_fast_sec_km,
+            "target_pace_slow_sec_km": matched_workout.target_pace_slow_sec_km,
+        }
+        if matched_workout is not None
+        else None
+    )
+
     return {
         "id": act.id,
         "external_uid": act.external_uid,
@@ -203,7 +273,9 @@ def serialize_activity(act: Activity) -> dict[str, Any]:
         "elevation_gain_m": act.elevation_gain_m,
         "avg_cadence": act.avg_cadence,
         "splits": splits,
+        "laps": laps,
         "hr_series": hr_series,
+        "hr_zones_breakdown": zones_breakdown,
         "training_load": act.training_load,
         "rpe": act.rpe,
         "feel": act.feel,
@@ -211,6 +283,7 @@ def serialize_activity(act: Activity) -> dict[str, Any]:
         "notes": act.notes,
         "shoe_id": act.shoe_id,
         "matched_workout_id": act.matched_workout_id,
+        "matched_workout": matched_summary,
         "compliance_score": act.compliance_score,
         "pace_delta_pct": act.pace_delta_pct,
         "ai_debrief": act.ai_debrief,
