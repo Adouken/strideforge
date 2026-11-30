@@ -1,0 +1,21 @@
+# Secrets & local config
+.env
+
+# Runtime & SQLite databases
+data/
+backups/
+*.db
+*.db-wal
+*.db-shm
+
+# Python
+backend/.venv/
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# OS / Editor
+.DS_Store
+Thumbs.db

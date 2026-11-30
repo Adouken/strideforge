@@ -1,0 +1,15 @@
+services:
+  strideforge:
+    build: .
+    container_name: strideforge
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./data:/data
+    env_file:
+      - .env
+    environment:
+      - DATA_DIR=/data
+      - PORT=8090
+      - TZ=Europe/London
+    restart: unless-stopped

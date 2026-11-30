@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0E14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="StrideForge" />
+  <meta name="strideforge-version" content="__VERSION_LABEL__" />
+  <title>StrideForge — Adaptive Running Coach</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/styles.css?v=__ASSET_V__" />
+  <script>
+    if (window.navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)) {
+      document.documentElement.classList.add("ios-standalone");
+    }
+  </script>
+</head>
+<body>
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">⚡</div>
+        <div>
+          <div class="brand-name">StrideForge</div>
+          <div class="brand-sub" id="sidebar-plan-label">No Active Plan</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="desktop-nav">
+        <button class="nav-item active" data-tab="today"><span class="nav-ic">◎</span><span>Today</span></button>
+        <button class="nav-item" data-tab="plan"><span class="nav-ic">◷</span><span>Plan</span></button>
+        <button class="nav-item" data-tab="activities"><span class="nav-ic">≡</span><span>Activities</span></button>
+        <button class="nav-item" data-tab="fitness"><span class="nav-ic">◈</span><span>Fitness &amp; Shoes</span></button>
+        <button class="nav-item" data-tab="coach"><span class="nav-ic">✦</span><span>Coach</span></button>
+        <button class="nav-item" data-tab="settings"><span class="nav-ic">⚙</span><span>Settings</span></button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-primary btn-full" id="btn-log-run-sidebar">+ Log Workout</button>
+        <div class="sidebar-toggles">
+          <button class="icon-btn" id="btn-unit-sidebar" title="Toggle km / mi">km</button>
+          <button class="icon-btn" id="btn-theme-sidebar" title="Toggle Dark/Light Theme">◐</button>
+          <button class="icon-btn" id="btn-refresh-sidebar" title="Refresh">↻</button>
+        </div>
+        <div class="sidebar-version" id="sidebar-version">__VERSION_LABEL__</div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="brand-mini" id="topbar-title-pill">
+            <span class="brand-dot"></span>
+            <span id="topbar-title">Today</span>
+          </button>
+          <div class="status-pill" id="topbar-readiness-pill">Readiness —</div>
+        </div>
+        <div class="topbar-right">
+          <button class="icon-btn mobile-only" id="btn-unit-top" title="Toggle km / mi">km</button>
+          <button class="icon-btn mobile-only" id="btn-theme-top" title="Theme">◐</button>
+          <button class="icon-btn mobile-only" id="btn-settings-top" title="Settings">⚙</button>
+          <button class="btn btn-primary btn-sm" id="btn-log-run-top">+ Log</button>
+        </div>
+      </header>
+
+      <main id="view-root" class="view-root"></main>
+    </div>
+
+    <nav class="bottom-bar" id="mobile-nav">
+      <button class="tab-item active" data-tab="today"><span class="tab-ic">◎</span><span>Today</span></button>
+      <button class="tab-item" data-tab="plan"><span class="tab-ic">◷</span><span>Plan</span></button>
+      <button class="tab-item" data-tab="activities"><span class="tab-ic">≡</span><span>Runs</span></button>
+      <button class="tab-item" data-tab="fitness"><span class="tab-ic">◈</span><span>Fitness</span></button>
+      <button class="tab-item" data-tab="coach"><span class="tab-ic">✦</span><span>Coach</span></button>
+    </nav>
+  </div>
+
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card glass-card">
+      <div class="brand-mark lg">⚡</div>
+      <h1>StrideForge</h1>
+      <p class="muted">Adaptive running plans, Apple Watch WorkoutKit sync &amp; readiness tracking.</p>
+      <form id="login-form" class="stack-form">
+        <label class="field">
+          <span>Passphrase</span>
+          <input type="password" id="login-passphrase" required autocomplete="current-password" placeholder="Enter server passphrase" />
+        </label>
+        <div id="login-error" class="error-banner hidden"></div>
+        <button type="submit" class="btn btn-primary btn-full">Unlock StrideForge</button>
+      </form>
+      <div class="muted" style="font-size:11px;margin-top:12px;">StrideForge __VERSION_LABEL__</div>
+    </div>
+  </div>
+
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass-card" id="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button class="icon-btn" id="modal-close" aria-label="Close">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="/js/app.js?v=__ASSET_V__"></script>
+</body>
+</html>

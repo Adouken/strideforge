@@ -1,0 +1,563 @@
+import { api } from "./api.js";
+import { esc, getAppVersion, state, todayISO } from "./format.js";
+import { renderToday } from "./views/today.js";
+import { renderPlan } from "./views/plan.js";
+import { renderActivities } from "./views/activities.js";
+import { renderAnalytics } from "./views/analytics.js";
+import { renderCoach } from "./views/coach.js";
+import { renderSettings } from "./views/settings.js";
+
+const TAB_TITLES = {
+  today: "Today",
+  plan: "Training Plan",
+  activities: "Activities & Apple Health",
+  fitness: "Fitness, Load & Shoes",
+  coach: "Adaptive Coach",
+  settings: "Settings & Integrations",
+};
+
+let currentTab = "today";
+
+export function showToast(msg) {
+  const box = document.getElementById("toast-container");
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 3400);
+}
+
+export function openModal(title, htmlContent, onMount) {
+  document.getElementById("modal-title").textContent = title;
+  const body = document.getElementById("modal-body");
+  body.innerHTML = htmlContent;
+  document.getElementById("modal-backdrop").classList.remove("hidden");
+  if (typeof onMount === "function") onMount(body);
+}
+
+export function closeModal() {
+  document.getElementById("modal-backdrop").classList.add("hidden");
+  document.getElementById("modal-body").innerHTML = "";
+}
+
+export function applyTheme() {
+  document.documentElement.setAttribute("data-theme", state.theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", state.theme === "dark" ? "#0B0E14" : "#F3F5F9");
+}
+
+function updateNavActive() {
+  document.querySelectorAll("[data-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === currentTab);
+  });
+  document.getElementById("topbar-title").textContent = TAB_TITLES[currentTab] || "StrideForge";
+}
+
+export async function refreshDashboard() {
+  const dash = await api.getDashboard();
+  state.dashboard = dash;
+
+  const planLbl = dash.plan ? `${dash.plan.name}` : "No Active Plan";
+  document.getElementById("sidebar-plan-label").textContent = planLbl;
+
+  const r = dash.readiness || {};
+  document.getElementById("topbar-readiness-pill").textContent = `Readiness ${Math.round(r.readiness_score ?? 80)} · ACWR ${Number(r.acwr ?? 1).toFixed(2)}`;
+
+  const u = dash.profile?.unit_system || "km";
+  const uBtnSide = document.getElementById("btn-unit-sidebar");
+  const uBtnTop = document.getElementById("btn-unit-top");
+  if (uBtnSide) uBtnSide.textContent = u;
+  if (uBtnTop) uBtnTop.textContent = u;
+
+  await renderCurrentTab();
+}
+
+export async function navigateTo(tab) {
+  currentTab = tab;
+  updateNavActive();
+  await renderCurrentTab();
+}
+
+async function renderCurrentTab() {
+  const root = document.getElementById("view-root");
+  if (!state.dashboard) {
+    root.innerHTML = `<div class="glass-card muted">Loading…</div>`;
+    return;
+  }
+  const dash = state.dashboard;
+  const ctx = {
+    refreshDashboard,
+    openModal,
+    closeModal,
+    showToast,
+    navigateTo,
+    openPlanWizardModal,
+    openLogWorkoutModal,
+    openWatchCardModal,
+  };
+  if (currentTab === "today") return renderToday(root, dash, ctx);
+  if (currentTab === "plan") return renderPlan(root, dash, ctx);
+  if (currentTab === "activities") return renderActivities(root, dash, ctx);
+  if (currentTab === "fitness") return renderAnalytics(root, dash, ctx);
+  if (currentTab === "coach") return renderCoach(root, dash, ctx);
+  if (currentTab === "settings") return renderSettings(root, dash, ctx);
+}
+
+export function openLogWorkoutModal(presetWorkout = null) {
+  const dash = state.dashboard;
+  const shoes = (dash?.shoes || []).filter((s) => !s.retired);
+  const shoeOpts = [
+    `<option value="">Default Shoe</option>`,
+    ...shoes.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${s.total_km} km)</option>`),
+  ].join("");
+
+  const defDist = presetWorkout?.planned_distance_km || 6.0;
+  const defDur = presetWorkout?.planned_duration_min || 35;
+  const defDate = presetWorkout?.scheduled_date || todayISO();
+  const defName = presetWorkout?.title || "Afternoon Run";
+
+  openModal(
+    presetWorkout ? `Log Run · ${presetWorkout.title}` : "Log Running or Cross-Sport Session",
+    `
+    <form id="log-activity-form" class="stack-form">
+      <div class="form-row">
+        <label class="field">
+          <span>Sport</span>
+          <select name="sport_type">
+            <option value="running" selected>Running</option>
+            <option value="padel">Padel</option>
+            <option value="tennis">Tennis</option>
+            <option value="cycling">Cycling</option>
+            <option value="strength">Strength / Gym</option>
+            <option value="hiit">HIIT</option>
+            <option value="swimming">Swimming</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Date</span>
+          <input type="date" name="local_date" value="${esc(defDate)}" required />
+        </label>
+      </div>
+      <label class="field">
+        <span>Session Title</span>
+        <input type="text" name="name" value="${esc(defName)}" required />
+      </label>
+      <div class="form-row">
+        <label class="field">
+          <span>Distance (km)</span>
+          <input type="number" name="distance_km" step="0.01" min="0" value="${defDist}" required />
+        </label>
+        <label class="field">
+          <span>Duration (minutes)</span>
+          <input type="number" name="duration_min" step="0.5" min="1" value="${defDur}" required />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>Average HR (bpm, optional)</span>
+          <input type="number" name="avg_hr" min="50" max="225" placeholder="e.g. 152" />
+        </label>
+        <label class="field">
+          <span>RPE (1 Easy – 10 Max)</span>
+          <input type="number" name="rpe" min="1" max="10" placeholder="e.g. 6" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>How did it feel?</span>
+          <select name="feel">
+            <option value="">Not specified</option>
+            <option value="great">Great</option>
+            <option value="good" selected>Good</option>
+            <option value="ok">OK</option>
+            <option value="tired">Tired</option>
+            <option value="sore">Sore / Heavy</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Running Shoe</span>
+          <select name="shoe_id">${shoeOpts}</select>
+        </label>
+      </div>
+      <label class="field-check">
+        <input type="checkbox" name="is_indoor" ${presetWorkout?.treadmill_mode ? "checked" : ""} />
+        <span>Indoor / Treadmill session</span>
+      </label>
+      <label class="field">
+        <span>Notes</span>
+        <textarea name="notes" rows="2" placeholder="Conditions, legs, splits..."></textarea>
+      </label>
+      <button type="submit" class="btn btn-primary btn-full">Save Activity &amp; Re-Evaluate Plan</button>
+    </form>
+    `,
+    (box) => {
+      box.querySelector("#log-activity-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await api.createActivity({
+            sport_type: fd.get("sport_type"),
+            local_date: fd.get("local_date"),
+            name: fd.get("name"),
+            distance_km: Number(fd.get("distance_km") || 0),
+            duration_min: Number(fd.get("duration_min") || 1),
+            avg_hr: fd.get("avg_hr") ? Number(fd.get("avg_hr")) : null,
+            rpe: fd.get("rpe") ? Number(fd.get("rpe")) : null,
+            feel: fd.get("feel") || null,
+            shoe_id: fd.get("shoe_id") || null,
+            matched_workout_id: presetWorkout?.id || null,
+            is_indoor: fd.get("is_indoor") === "on",
+            notes: fd.get("notes") || "",
+          });
+          closeModal();
+          showToast("Activity logged & plan evaluated");
+          await refreshDashboard();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+  );
+}
+
+export async function openWatchCardModal(workoutId) {
+  try {
+    const card = await api.getWatchCard(workoutId);
+    const stepRows = (card.steps || [])
+      .map((st) => {
+        if (st.repeat_count) {
+          const inner = st.steps
+            .map(
+              (sub) => `
+                <div class="row-item" style="padding:8px 10px;">
+                  <div>
+                    <div class="row-title">${esc(sub.label)}</div>
+                    <div class="row-sub">${esc(sub.duration)} · ${esc(sub.target)}</div>
+                  </div>
+                  ${sub.treadmill ? `<span class="badge badge-indigo num">${sub.treadmill.kmh} km/h</span>` : ""}
+                </div>
+              `
+            )
+            .join("");
+          return `
+            <div style="border:1px solid var(--border-strong);border-radius:12px;padding:10px;">
+              <div style="font-weight:700;font-size:12px;margin-bottom:6px;color:var(--violet);">REPEAT ${st.repeat_count}×</div>
+              <div class="list-stack">${inner}</div>
+            </div>
+          `;
+        }
+        return `
+          <div class="row-item" style="padding:9px 12px;">
+            <div>
+              <div class="row-title">${esc(st.label)}</div>
+              <div class="row-sub">${esc(st.duration)} · ${esc(st.target)}</div>
+            </div>
+            ${st.treadmill ? `<span class="badge badge-indigo num">${st.treadmill.kmh} km/h</span>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+
+    openModal(
+      `Apple Watch & Treadmill · ${card.title}`,
+      `
+      <div class="list-stack">
+        <p class="muted" style="margin:0;font-size:12px;">${esc(card.apple_watch_tip)}</p>
+        ${stepRows}
+        <div>
+          <div class="kpi-label" style="margin-bottom:6px;">Intervals.icu Workout Script</div>
+          <div class="code-box">${esc(card.intervals_dsl)}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a class="btn btn-primary" href="/api/v1/workouts/${esc(card.workout_id)}/export.fit" download>⬇ Download .FIT</a>
+          <button type="button" class="btn btn-indigo" id="btn-copy-dsl">Copy Intervals Script</button>
+        </div>
+      </div>
+      `,
+      (box) => {
+        box.querySelector("#btn-copy-dsl").addEventListener("click", async () => {
+          await navigator.clipboard.writeText(card.intervals_dsl || "");
+          showToast("Workout script copied");
+        });
+      }
+    );
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+export async function openPlanWizardModal() {
+  let baseline = null;
+  try {
+    baseline = await api.getBaseline();
+  } catch {
+    baseline = { estimated_vdot: 42.0, confidence: "low", recommended: { days_per_week: 4, starting_weekly_km: 25, difficulty: "balanced" } };
+  }
+
+  const chosenDays = new Set([0, 1, 3, 5, 6]);
+  openModal(
+    "Build Your Adaptive Running Plan",
+    `
+    <form id="plan-wizard-form" class="stack-form">
+      <div class="insight-card" style="padding:12px 14px;">
+        <div style="font-weight:700;font-size:13px;">Detected Fitness Baseline: VDOT ${baseline.estimated_vdot} (${esc(baseline.confidence)} confidence)</div>
+        <div class="muted" style="font-size:12px;margin-top:3px;">
+          4-wk avg: ${baseline.avg_weekly_km_4w ?? 0} km/wk · Longest: ${baseline.longest_run_km_4w ?? 0} km · Or enter a recent race/time trial below.
+        </div>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>Goal / Plan Type</span>
+          <select name="plan_type">
+            <option value="race_5k">5K Race Plan</option>
+            <option value="race_10k" selected>10K Race Plan</option>
+            <option value="race_10m">10 Mile Race Plan</option>
+            <option value="race_half">Half Marathon Plan</option>
+            <option value="race_marathon">Marathon Plan</option>
+            <option value="base_build">Base Building</option>
+            <option value="maintenance">Run Maintenance</option>
+            <option value="return_to_running">Return to Running</option>
+            <option value="couch_to_5k">New to Running (C25K)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Plan Name (optional)</span>
+          <input type="text" name="name" placeholder="e.g. Autumn 10K PB" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>Start Date</span>
+          <input type="date" name="start_date" value="${todayISO()}" required />
+        </label>
+        <label class="field">
+          <span>Target Race Date (or blank for default weeks)</span>
+          <input type="date" name="race_date" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>Current VDOT (auto-gauged)</span>
+          <input type="number" name="vdot" step="0.5" min="20" max="85" value="${baseline.estimated_vdot}" />
+        </label>
+        <label class="field">
+          <span>Starting Weekly km</span>
+          <input type="number" name="starting_weekly_km" step="1" min="6" max="150" value="${baseline.recommended?.starting_weekly_km || 25}" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>Or Recent Race / Benchmark</span>
+          <select name="benchmark_distance_m">
+            <option value="">Use VDOT above</option>
+            <option value="5000">Recent 5K</option>
+            <option value="10000">Recent 10K</option>
+            <option value="21098">Recent Half Marathon</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Benchmark Time (MM:SS or HH:MM:SS)</span>
+          <input type="text" name="benchmark_time_str" placeholder="e.g. 23:30" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>Runs per Week</span>
+          <select name="days_per_week">
+            <option value="3">3 days/week</option>
+            <option value="4" selected>4 days/week</option>
+            <option value="5">5 days/week</option>
+            <option value="6">6 days/week</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Long Run Day</span>
+          <select name="long_run_weekday">
+            <option value="5">Saturday</option>
+            <option value="6" selected>Sunday</option>
+            <option value="4">Friday</option>
+          </select>
+        </label>
+      </div>
+      <div>
+        <div class="kpi-label" style="margin-bottom:6px;">Available Running Days</div>
+        <div class="weekday-chips" id="wizard-weekdays">
+          ${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            .map((lbl, idx) => `<button type="button" class="chip-toggle ${chosenDays.has(idx) ? "active" : ""}" data-day="${idx}">${lbl}</button>`)
+            .join("")}
+        </div>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>Difficulty / Intensity</span>
+          <select name="difficulty">
+            <option value="balanced" selected>Balanced</option>
+            <option value="challenging">Challenging</option>
+            <option value="intense">Intense</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Volume Progression</span>
+          <select name="volume_progression">
+            <option value="conservative">Conservative</option>
+            <option value="steady" selected>Steady</option>
+            <option value="progressive">Progressive</option>
+          </select>
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          <span>Terrain Profile</span>
+          <select name="terrain">
+            <option value="flat" selected>Flat / Road</option>
+            <option value="rolling">Rolling</option>
+            <option value="hilly">Hilly (Hill Repeats)</option>
+          </select>
+        </label>
+        <div style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
+          <label class="field-check"><input type="checkbox" name="include_strength" checked /> Include Runner Strength</label>
+          <label class="field-check"><input type="checkbox" name="include_mobility" checked /> Include Hip/Ankle Mobility</label>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Generate My Adaptive Plan</button>
+    </form>
+    `,
+    (box) => {
+      box.querySelectorAll("#wizard-weekdays .chip-toggle").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const d = Number(btn.dataset.day);
+          if (chosenDays.has(d)) chosenDays.delete(d);
+          else chosenDays.add(d);
+          btn.classList.toggle("active", chosenDays.has(d));
+        });
+      });
+
+      box.querySelector("#plan-wizard-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        let benchS = null;
+        const bStr = String(fd.get("benchmark_time_str") || "").trim();
+        if (fd.get("benchmark_distance_m") && bStr) {
+          const parts = bStr.split(":").map(Number);
+          if (parts.length === 2) benchS = parts[0] * 60 + parts[1];
+          else if (parts.length === 3) benchS = parts[0] * 3600 + parts[1] * 60 + parts[2];
+        }
+        try {
+          await api.createPlan({
+            name: fd.get("name") || null,
+            plan_type: fd.get("plan_type"),
+            start_date: fd.get("start_date") || null,
+            race_date: fd.get("race_date") || null,
+            benchmark_distance_m: fd.get("benchmark_distance_m") ? Number(fd.get("benchmark_distance_m")) : null,
+            benchmark_time_s: benchS,
+            vdot: Number(fd.get("vdot") || 42),
+            starting_weekly_km: Number(fd.get("starting_weekly_km") || 25),
+            days_per_week: Number(fd.get("days_per_week") || 4),
+            available_weekdays: Array.from(chosenDays),
+            long_run_weekday: Number(fd.get("long_run_weekday") || 6),
+            difficulty: fd.get("difficulty"),
+            volume_progression: fd.get("volume_progression"),
+            terrain: fd.get("terrain"),
+            include_strength: fd.get("include_strength") === "on",
+            include_mobility: fd.get("include_mobility") === "on",
+          });
+          closeModal();
+          showToast("Training plan generated!");
+          await refreshDashboard();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+  );
+}
+
+async function toggleUnitSystem() {
+  const cur = state.dashboard?.profile?.unit_system || "km";
+  const next = cur === "km" ? "mi" : "km";
+  try {
+    await api.updateSettings({ unit_system: next });
+    await refreshDashboard();
+    showToast(`Units switched to ${next}`);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function toggleTheme() {
+  state.theme = state.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("sf_theme", state.theme);
+  applyTheme();
+}
+
+function showAuth() {
+  document.getElementById("app-shell").classList.add("hidden");
+  document.getElementById("auth-screen").classList.remove("hidden");
+  document.getElementById("login-passphrase")?.focus();
+}
+
+async function showApp() {
+  document.getElementById("auth-screen").classList.add("hidden");
+  document.getElementById("app-shell").classList.remove("hidden");
+  await refreshDashboard();
+}
+
+function wireEvents() {
+  document.querySelectorAll("[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => navigateTo(btn.dataset.tab));
+  });
+
+  document.getElementById("btn-log-run-sidebar").addEventListener("click", () => openLogWorkoutModal());
+  document.getElementById("btn-log-run-top").addEventListener("click", () => openLogWorkoutModal());
+  document.getElementById("btn-unit-sidebar").addEventListener("click", toggleUnitSystem);
+  document.getElementById("btn-unit-top").addEventListener("click", toggleUnitSystem);
+  document.getElementById("btn-theme-sidebar").addEventListener("click", toggleTheme);
+  document.getElementById("btn-theme-top").addEventListener("click", toggleTheme);
+  document.getElementById("btn-refresh-sidebar").addEventListener("click", refreshDashboard);
+  document.getElementById("btn-settings-top").addEventListener("click", () => navigateTo("settings"));
+
+  document.getElementById("modal-close").addEventListener("click", closeModal);
+  document.getElementById("modal-backdrop").addEventListener("click", (e) => {
+    if (e.target.id === "modal-backdrop") closeModal();
+  });
+
+  document.getElementById("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById("login-error");
+    errEl.classList.add("hidden");
+    const pass = document.getElementById("login-passphrase").value;
+    try {
+      await api.login(pass);
+      await showApp();
+    } catch (err) {
+      errEl.textContent = err.message || "Invalid passphrase";
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  window.addEventListener("strideforge:unauthorized", showAuth);
+}
+
+async function boot() {
+  applyTheme();
+  wireEvents();
+  const verEl = document.getElementById("sidebar-version");
+  if (verEl) verEl.textContent = getAppVersion();
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => null);
+  }
+
+  try {
+    const st = await api.authStatus();
+    if (st.authenticated) {
+      await showApp();
+    } else {
+      showAuth();
+    }
+  } catch {
+    showAuth();
+  }
+}
+
+boot();
