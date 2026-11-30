@@ -67,6 +67,8 @@ export const api = {
 
   listActivities: (limit = 80, sport = "") =>
     request(`/api/v1/activities?limit=${limit}${sport ? `&sport=${encodeURIComponent(sport)}` : ""}`),
+  getActivity: (id) => request(`/api/v1/activities/${id}`),
+  refreshActivityTelemetry: (id) => request(`/api/v1/activities/${id}/refresh-telemetry`, { method: "POST" }),
   createActivity: (body) => request("/api/v1/activities", { method: "POST", body }),
   updateActivity: (id, body) => request(`/api/v1/activities/${id}`, { method: "PATCH", body }),
   deleteActivity: (id) => request(`/api/v1/activities/${id}`, { method: "DELETE" }),

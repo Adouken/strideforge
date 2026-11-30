@@ -9,6 +9,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from ..models import Activity, AthleteProfile, PlannedWorkout, TrainingPlan, utc_now_iso
+from .adaptation import _best_work_pace_from_splits
 from .importers import _downsample_series, ingest_activities_and_metrics, normalize_sport_type
 from .workout_export import workout_to_intervals_dsl
 
@@ -222,23 +223,34 @@ def _parse_intervals_splits(raw_intervals: Any) -> list[dict[str, Any]]:
     return splits
 
 
-def _parse_intervals_hr_stream(raw_streams: Any) -> list[float]:
-    """Parse Intervals.icu /streams.json heartrate response into downsampled bpm series."""
-    raw_points: list[Any] = []
+def _extract_streams_map(raw_streams: Any) -> dict[str, list[Any]]:
+    """Normalize Intervals.icu /streams.json (list or dict shape) into `{stream_type: data}`."""
+    aliases = {"heart_rate": "heartrate", "fixed_altitude": "altitude", "run_cadence": "cadence"}
+    out: dict[str, list[Any]] = {}
     if isinstance(raw_streams, list):
         for s in raw_streams:
-            if isinstance(s, dict) and str(s.get("type") or "").lower() in {"heartrate", "heart_rate"}:
-                data = s.get("data")
-                if isinstance(data, list):
-                    raw_points = data
-                    break
+            if not isinstance(s, dict):
+                continue
+            raw_t = str(s.get("type") or "").strip().lower()
+            key = aliases.get(raw_t, raw_t)
+            data = s.get("data")
+            if key and isinstance(data, list):
+                out[key] = data
     elif isinstance(raw_streams, dict):
-        hr_obj = raw_streams.get("heartrate") or raw_streams.get("heart_rate")
-        if isinstance(hr_obj, list):
-            raw_points = hr_obj
-        elif isinstance(hr_obj, dict) and isinstance(hr_obj.get("data"), list):
-            raw_points = hr_obj["data"]
+        for k, v in raw_streams.items():
+            raw_t = str(k or "").strip().lower()
+            key = aliases.get(raw_t, raw_t)
+            if isinstance(v, list):
+                out[key] = v
+            elif isinstance(v, dict) and isinstance(v.get("data"), list):
+                out[key] = v["data"]
+    return out
 
+
+def _parse_intervals_hr_stream(raw_streams: Any) -> list[float]:
+    """Parse Intervals.icu /streams.json heartrate response into downsampled bpm series."""
+    streams_map = _extract_streams_map(raw_streams)
+    raw_points = streams_map.get("heartrate") or []
     vals: list[float] = []
     for v in raw_points:
         if v is None:
@@ -252,13 +264,218 @@ def _parse_intervals_hr_stream(raw_streams: Any) -> list[float]:
     return _downsample_series(vals, max_points=120) if vals else []
 
 
+def _compute_km_splits_from_streams(streams_map: dict[str, list[Any]]) -> list[dict[str, Any]]:
+    """Compute exact per-kilometre pace, avg/max HR, elevation gain/loss, and cadence splits."""
+    dist_arr = streams_map.get("distance") or []
+    if len(dist_arr) < 2:
+        return []
+    time_arr = streams_map.get("time") or []
+    hr_arr = streams_map.get("heartrate") or []
+    alt_arr = streams_map.get("altitude") or []
+    cad_arr = streams_map.get("cadence") or []
+
+    def _f(arr: list[Any], idx: int) -> float | None:
+        if idx >= len(arr) or arr[idx] is None:
+            return None
+        try:
+            return float(arr[idx])
+        except (TypeError, ValueError):
+            return None
+
+    first_d = _f(dist_arr, 0)
+    last_d = _f(dist_arr, len(dist_arr) - 1)
+    if first_d is None or last_d is None or (last_d - first_d) < 500.0:
+        return []
+
+    splits: list[dict[str, Any]] = []
+    split_num = 1
+    split_start_d = first_d
+    next_target_m = first_d + 1000.0
+    split_moving_s = 0.0
+    split_hrs: list[float] = []
+    split_cads: list[float] = []
+    split_gain = 0.0
+    split_loss = 0.0
+
+    hr0 = _f(hr_arr, 0)
+    if hr0 is not None and 30.0 <= hr0 <= 240.0:
+        split_hrs.append(hr0)
+    cad0 = _f(cad_arr, 0)
+    if cad0 is not None and cad0 > 0:
+        split_cads.append(cad0 * 2.0 if 50.0 <= cad0 <= 115.0 else cad0)
+
+    def _flush_split(dist_covered: float, moving_s: float, label: str) -> None:
+        if dist_covered < 1.0 or moving_s <= 0.0:
+            return
+        pace_s = round(moving_s / (dist_covered / 1000.0), 1)
+        splits.append(
+            {
+                "split": len(splits) + 1,
+                "label": label,
+                "kind": "km",
+                "distance_m": round(dist_covered, 1),
+                "duration_s": round(moving_s, 1),
+                "pace_sec_km": pace_s,
+                "avg_hr": round(sum(split_hrs) / len(split_hrs), 1) if split_hrs else None,
+                "max_hr": round(max(split_hrs), 1) if split_hrs else None,
+                "elev_gain_m": round(split_gain, 1) if split_gain > 0 else 0.0,
+                "elev_loss_m": round(split_loss, 1) if split_loss > 0 else 0.0,
+                "avg_cadence": round(sum(split_cads) / len(split_cads), 1) if split_cads else None,
+            }
+        )
+
+    prev_d = first_d
+    prev_t = _f(time_arr, 0) if time_arr else 0.0
+    if prev_t is None:
+        prev_t = 0.0
+    prev_alt = _f(alt_arr, 0)
+
+    for i in range(1, len(dist_arr)):
+        cur_d_raw = _f(dist_arr, i)
+        cur_d = prev_d if cur_d_raw is None else max(prev_d, cur_d_raw)
+        cur_t_raw = _f(time_arr, i) if time_arr else float(i)
+        cur_t = (prev_t + 1.0) if cur_t_raw is None else max(prev_t, cur_t_raw)
+        cur_hr = _f(hr_arr, i)
+        cur_alt = _f(alt_arr, i)
+        cur_cad = _f(cad_arr, i)
+
+        dd = cur_d - prev_d
+        dt = cur_t - prev_t
+        seg_moving_dt = 0.0 if (dt > 10.0 and dd < 2.0) else max(0.0, dt)
+
+        step_gain = 0.0
+        step_loss = 0.0
+        if cur_alt is not None and prev_alt is not None:
+            alt_diff = cur_alt - prev_alt
+            if abs(alt_diff) <= 15.0:
+                if alt_diff > 0:
+                    step_gain = alt_diff
+                elif alt_diff < 0:
+                    step_loss = abs(alt_diff)
+
+        seg_d_cursor = prev_d
+        seg_dt_remaining = seg_moving_dt
+        seg_gain_remaining = step_gain
+        seg_loss_remaining = step_loss
+
+        while dd > 0.0 and cur_d >= next_target_m:
+            rem_to_target = next_target_m - seg_d_cursor
+            frac = max(0.0, min(1.0, rem_to_target / max(1e-9, (cur_d - seg_d_cursor))))
+            dt_to_cross = seg_dt_remaining * frac
+            gain_to_cross = seg_gain_remaining * frac
+            loss_to_cross = seg_loss_remaining * frac
+
+            split_moving_s += dt_to_cross
+            split_gain += gain_to_cross
+            split_loss += loss_to_cross
+            if seg_moving_dt > 0.0:
+                if cur_hr is not None and 30.0 <= cur_hr <= 240.0:
+                    split_hrs.append(cur_hr)
+                if cur_cad is not None and cur_cad > 0:
+                    split_cads.append(cur_cad * 2.0 if 50.0 <= cur_cad <= 115.0 else cur_cad)
+
+            _flush_split(next_target_m - split_start_d, split_moving_s, f"Km {split_num}")
+            split_num += 1
+            split_start_d = next_target_m
+            next_target_m += 1000.0
+            split_moving_s = 0.0
+            split_gain = 0.0
+            split_loss = 0.0
+            split_hrs = []
+            split_cads = []
+
+            seg_d_cursor = split_start_d
+            seg_dt_remaining -= dt_to_cross
+            seg_gain_remaining -= gain_to_cross
+            seg_loss_remaining -= loss_to_cross
+
+        split_moving_s += seg_dt_remaining
+        split_gain += seg_gain_remaining
+        split_loss += seg_loss_remaining
+        if seg_moving_dt > 0.0 and cur_d > split_start_d + 1e-6:
+            if cur_hr is not None and 30.0 <= cur_hr <= 240.0:
+                split_hrs.append(cur_hr)
+            if cur_cad is not None and cur_cad > 0:
+                split_cads.append(cur_cad * 2.0 if 50.0 <= cur_cad <= 115.0 else cur_cad)
+
+        prev_d = cur_d
+        prev_t = cur_t
+        if cur_alt is not None:
+            prev_alt = cur_alt
+
+    rem_m = prev_d - split_start_d
+    if rem_m >= 80.0 and split_moving_s >= 10.0:
+        _flush_split(rem_m, split_moving_s, f"Km {split_num} ({rem_m / 1000.0:.2f}k)")
+
+    return splits
+
+
+def _has_km_splits(splits_json_str: str | None) -> bool:
+    import json
+
+    try:
+        items = json.loads(splits_json_str or "[]")
+    except json.JSONDecodeError:
+        return False
+    return isinstance(items, list) and any(isinstance(x, dict) and x.get("kind") == "km" for x in items)
+
+
+async def _fetch_activity_telemetry(
+    client: httpx.AsyncClient,
+    raw_id: Any,
+    api_key: str,
+    is_running: bool,
+    inline_intervals: Any = None,
+    raise_on_error: bool = False,
+) -> dict[str, Any]:
+    """Fetch streams (per-km splits + HR curve) and structured intervals for an Intervals.icu activity."""
+    laps = _parse_intervals_splits(inline_intervals)
+    km_splits: list[dict[str, Any]] = []
+    hr_series: list[float] = []
+
+    try:
+        st_resp = await client.get(
+            f"{INTERVALS_BASE}/activity/{raw_id}/streams.json",
+            params={"types": "time,distance,heartrate,altitude,cadence"},
+            auth=_auth(api_key),
+        )
+        if st_resp.status_code == 200:
+            raw_streams = st_resp.json()
+            streams_map = _extract_streams_map(raw_streams)
+            hr_series = _parse_intervals_hr_stream(raw_streams)
+            if is_running:
+                km_splits = _compute_km_splits_from_streams(streams_map)
+        elif raise_on_error and st_resp.status_code != 404:
+            st_resp.raise_for_status()
+    except httpx.HTTPError:
+        if raise_on_error:
+            raise
+
+    if is_running and not laps:
+        try:
+            iv_resp = await client.get(
+                f"{INTERVALS_BASE}/activity/{raw_id}/intervals",
+                auth=_auth(api_key),
+            )
+            if iv_resp.status_code == 200:
+                laps = _parse_intervals_splits(iv_resp.json())
+        except httpx.HTTPError:
+            pass
+
+    return {
+        "splits": km_splits if km_splits else laps,
+        "laps": laps,
+        "hr_series": hr_series,
+    }
+
+
 async def pull_from_intervals(
     db: Session,
     profile: AthleteProfile,
     lookback_days: int = 30,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
-    """Pull recent activities (with splits & HR stream) and daily wellness from Intervals.icu."""
+    """Pull recent activities (per-km splits, laps, HR stream) and daily wellness from Intervals.icu."""
     if not profile.intervals_api_key.strip():
         return {"configured": False, "activities_created": 0}
 
@@ -305,39 +522,38 @@ async def pull_from_intervals(
             avg_pace = (dur_s / (dist_m / 1000.0)) if is_running and dist_m > 100 and dur_s > 0 else None
 
             raw_id = a.get("id")
-            splits = _parse_intervals_splits(a.get("icu_intervals"))
+            inline_laps = _parse_intervals_splits(a.get("icu_intervals"))
             existing = (
                 db.query(Activity).filter(Activity.external_uid == f"icu-{raw_id}").first()
                 if raw_id is not None
                 else None
             )
-            needs_splits = is_running and not splits and (existing is None or existing.splits_json in {"", "[]"})
+            needs_splits = is_running and (existing is None or not _has_km_splits(existing.splits_json))
             needs_hr = existing is None or existing.hr_series_json in {"", "[]"}
+
+            splits: list[dict[str, Any]] = list(inline_laps)
+            laps: list[dict[str, Any]] = list(inline_laps)
             hr_series: list[float] = []
 
             if raw_id is not None and (needs_splits or needs_hr) and detail_fetches < 15:
                 detail_fetches += 1
-                if needs_splits:
-                    try:
-                        iv_resp = await client.get(
-                            f"{INTERVALS_BASE}/activity/{raw_id}/intervals",
-                            auth=_auth(profile.intervals_api_key),
-                        )
-                        if iv_resp.status_code == 200:
-                            splits = _parse_intervals_splits(iv_resp.json())
-                    except httpx.HTTPError:
-                        pass
-                if needs_hr:
-                    try:
-                        st_resp = await client.get(
-                            f"{INTERVALS_BASE}/activity/{raw_id}/streams.json",
-                            params={"types": "heartrate"},
-                            auth=_auth(profile.intervals_api_key),
-                        )
-                        if st_resp.status_code == 200:
-                            hr_series = _parse_intervals_hr_stream(st_resp.json())
-                    except httpx.HTTPError:
-                        pass
+                telem = await _fetch_activity_telemetry(
+                    client,
+                    raw_id,
+                    profile.intervals_api_key,
+                    is_running,
+                    inline_intervals=a.get("icu_intervals"),
+                    raise_on_error=False,
+                )
+                if telem["splits"]:
+                    splits = telem["splits"]
+                if telem["laps"]:
+                    laps = telem["laps"]
+                if telem["hr_series"]:
+                    hr_series = telem["hr_series"]
+
+            raw_cad = a.get("average_cadence")
+            norm_cad = round(float(raw_cad) * 2.0, 1) if raw_cad and 50.0 <= float(raw_cad) <= 115.0 else raw_cad
 
             activities.append(
                 {
@@ -356,9 +572,10 @@ async def pull_from_intervals(
                     "max_hr": a.get("max_heartrate"),
                     "active_kcal": a.get("calories"),
                     "elevation_gain_m": a.get("total_elevation_gain"),
-                    "avg_cadence": a.get("average_cadence"),
+                    "avg_cadence": norm_cad,
                     "rpe": a.get("icu_rpe") or a.get("perceived_exertion"),
                     "splits": splits,
+                    "laps": laps,
                     "hr_series": hr_series,
                 }
             )
@@ -387,3 +604,75 @@ async def pull_from_intervals(
     profile.last_intervals_sync_at = utc_now_iso()
     db.commit()
     return {"configured": True, **res}
+
+
+async def refresh_activity_from_intervals(
+    db: Session,
+    act: Activity,
+    profile: AthleteProfile,
+    client: httpx.AsyncClient | None = None,
+) -> Activity:
+    """Force-refresh splits, laps, HR stream, and missing summary metrics for a single Intervals.icu activity."""
+    import json
+
+    if not act.external_uid.startswith("icu-"):
+        raise ValueError("Activity is not synced from Intervals.icu")
+    if not profile.intervals_api_key.strip():
+        raise ValueError("Intervals.icu API key is not configured")
+
+    raw_id = act.external_uid[4:]
+    owns_client = client is None
+    if owns_client:
+        client = httpx.AsyncClient(timeout=20.0)
+
+    try:
+        telem = await _fetch_activity_telemetry(
+            client,
+            raw_id,
+            profile.intervals_api_key,
+            act.is_running,
+            raise_on_error=True,
+        )
+        try:
+            act_resp = await client.get(
+                f"{INTERVALS_BASE}/activity/{raw_id}",
+                auth=_auth(profile.intervals_api_key),
+            )
+            if act_resp.status_code == 200:
+                meta = act_resp.json()
+                if isinstance(meta, dict):
+                    if meta.get("average_heartrate") and not act.avg_hr:
+                        act.avg_hr = meta["average_heartrate"]
+                    if meta.get("max_heartrate") and not act.max_hr:
+                        act.max_hr = meta["max_heartrate"]
+                    if meta.get("total_elevation_gain") is not None and not act.elevation_gain_m:
+                        act.elevation_gain_m = meta["total_elevation_gain"]
+                    if meta.get("calories") is not None and not act.active_kcal:
+                        act.active_kcal = meta["calories"]
+                    raw_cad = meta.get("average_cadence")
+                    if raw_cad and not act.avg_cadence:
+                        act.avg_cadence = round(float(raw_cad) * 2.0, 1) if 50.0 <= float(raw_cad) <= 115.0 else raw_cad
+        except httpx.HTTPError:
+            pass
+    finally:
+        if owns_client:
+            await client.aclose()
+
+    if telem["splits"]:
+        act.splits_json = json.dumps(telem["splits"])
+    if telem["laps"]:
+        act.laps_json = json.dumps(telem["laps"])
+    if telem["hr_series"]:
+        act.hr_series_json = json.dumps(telem["hr_series"])
+
+    if act.matched_workout_id:
+        wo = db.get(PlannedWorkout, act.matched_workout_id)
+        if wo and wo.target_pace_sec_km:
+            eval_pace = _best_work_pace_from_splits(act, wo)
+            if eval_pace:
+                act.pace_delta_pct = round(((eval_pace - wo.target_pace_sec_km) / wo.target_pace_sec_km) * 100.0, 2)
+
+    act.updated_at = utc_now_iso()
+    db.commit()
+    db.refresh(act)
+    return act

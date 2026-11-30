@@ -405,18 +405,30 @@ def parse_gpx_bytes(raw_bytes: bytes, filename: str = "run.gpx") -> list[dict[st
     split_start_dist = 0.0
     split_start_time = pts[0][3]
     split_idx = 1
+    split_hrs: list[float] = []
+    split_elev_gain = 0.0
+    split_elev_loss = 0.0
+
+    if pts[0][4] is not None:
+        split_hrs.append(pts[0][4])
 
     for idx in range(1, len(pts)):
         lat1, lon1, ele1, _t1, hr1 = pts[idx - 1]
         lat2, lon2, ele2, t2, hr2 = pts[idx]
         d = _haversine_m(lat1, lon1, lat2, lon2)
         total_dist += d
-        if ele1 is not None and ele2 is not None and ele2 > ele1:
-            elev_gain += ele2 - ele1
+        if ele1 is not None and ele2 is not None:
+            ele_diff = ele2 - ele1
+            if ele_diff > 0:
+                elev_gain += ele_diff
+                split_elev_gain += ele_diff
+            elif ele_diff < 0:
+                split_elev_loss += abs(ele_diff)
         if hr1 is not None and idx == 1:
             hr_vals.append(hr1)
         if hr2 is not None:
             hr_vals.append(hr2)
+            split_hrs.append(hr2)
 
         if total_dist - split_start_dist >= 1000.0 and t2 and split_start_time:
             sp_dist = total_dist - split_start_dist
@@ -424,14 +436,41 @@ def parse_gpx_bytes(raw_bytes: bytes, filename: str = "run.gpx") -> list[dict[st
             splits.append(
                 {
                     "split": split_idx,
+                    "label": f"Km {split_idx}",
+                    "kind": "km",
                     "distance_m": round(sp_dist, 1),
                     "duration_s": round(sp_dur, 1),
                     "pace_sec_km": round(sp_dur / (sp_dist / 1000.0), 1),
+                    "avg_hr": round(sum(split_hrs) / len(split_hrs), 1) if split_hrs else None,
+                    "max_hr": round(max(split_hrs), 1) if split_hrs else None,
+                    "elev_gain_m": round(split_elev_gain, 1),
+                    "elev_loss_m": round(split_elev_loss, 1),
                 }
             )
             split_idx += 1
             split_start_dist = total_dist
             split_start_time = t2
+            split_hrs = []
+            split_elev_gain = 0.0
+            split_elev_loss = 0.0
+
+    rem_dist = total_dist - split_start_dist
+    if rem_dist >= 80.0 and pts[-1][3] and split_start_time:
+        sp_dur = max(1.0, (pts[-1][3] - split_start_time).total_seconds())
+        splits.append(
+            {
+                "split": split_idx,
+                "label": f"Km {split_idx} ({rem_dist / 1000.0:.2f}k)",
+                "kind": "km",
+                "distance_m": round(rem_dist, 1),
+                "duration_s": round(sp_dur, 1),
+                "pace_sec_km": round(sp_dur / (rem_dist / 1000.0), 1),
+                "avg_hr": round(sum(split_hrs) / len(split_hrs), 1) if split_hrs else None,
+                "max_hr": round(max(split_hrs), 1) if split_hrs else None,
+                "elev_gain_m": round(split_elev_gain, 1),
+                "elev_loss_m": round(split_elev_loss, 1),
+            }
+        )
 
     start_dt = pts[0][3] or datetime.now(timezone.utc)
     end_dt = pts[-1][3] or start_dt
@@ -616,6 +655,7 @@ def ingest_activities_and_metrics(
                 elevation_gain_m=item.get("elevation_gain_m"),
                 avg_cadence=item.get("avg_cadence"),
                 splits_json=json.dumps(item.get("splits") or []),
+                laps_json=json.dumps(item.get("laps") or []),
                 hr_series_json=json.dumps(item.get("hr_series") or []),
                 training_load=load,
                 created_at=now_iso,
@@ -632,10 +672,30 @@ def ingest_activities_and_metrics(
                 existing.avg_hr = item["avg_hr"]
             if item.get("max_hr") and not existing.max_hr:
                 existing.max_hr = item["max_hr"]
+            if item.get("elevation_gain_m") is not None and not existing.elevation_gain_m:
+                existing.elevation_gain_m = item["elevation_gain_m"]
+            if item.get("avg_cadence") and not existing.avg_cadence:
+                existing.avg_cadence = item["avg_cadence"]
+            if item.get("active_kcal") is not None and not existing.active_kcal:
+                existing.active_kcal = item["active_kcal"]
+
             splits_updated = False
-            if item.get("splits") and existing.splits_json in {"[]", ""}:
-                existing.splits_json = json.dumps(item["splits"])
-                splits_updated = True
+            new_splits = item.get("splits") or []
+            if new_splits:
+                new_has_km = any(isinstance(s, dict) and s.get("kind") == "km" for s in new_splits)
+                try:
+                    old_list = json.loads(existing.splits_json or "[]")
+                except json.JSONDecodeError:
+                    old_list = []
+                old_has_km = isinstance(old_list, list) and any(
+                    isinstance(s, dict) and s.get("kind") == "km" for s in old_list
+                )
+                if not old_list or (new_has_km and not old_has_km):
+                    existing.splits_json = json.dumps(new_splits)
+                    splits_updated = True
+
+            if item.get("laps") and getattr(existing, "laps_json", "[]") in {"[]", "", None}:
+                existing.laps_json = json.dumps(item["laps"])
             if item.get("hr_series") and existing.hr_series_json in {"[]", ""}:
                 existing.hr_series_json = json.dumps(item["hr_series"])
             existing.training_load = load

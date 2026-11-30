@@ -35,6 +35,9 @@ _SCHEMA_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("energy_score", "TEXT"),
         ("notes", "TEXT NOT NULL DEFAULT ''"),
     ],
+    "activities": [
+        ("laps_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ],
 }
 
 
@@ -119,6 +122,7 @@ _ENCRYPTED_COLUMNS: list[tuple[type, str, str, list[str]]] = [
             "elevation_gain_m",
             "avg_cadence",
             "splits_json",
+            "laps_json",
             "hr_series_json",
             "training_load",
             "rpe",

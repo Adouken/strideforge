@@ -6,12 +6,14 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+import httpx
 from sqlalchemy.orm import Session
 
 from ..auth import require_auth
 from ..database import get_db
 from ..engines.adaptation import evaluate_adaptations, match_activity_to_workout
 from ..engines.importers import normalize_sport_type
+from ..engines.intervals_icu import refresh_activity_from_intervals
 from ..engines.readiness import compute_activity_load, recalculate_readiness_series
 from ..models import Activity, PlannedWorkout, Shoe, new_id, utc_now_iso
 from ..schemas import ActivityCreateRequest, ActivityUpdateRequest, ShoeCreateRequest, ShoeUpdateRequest
@@ -33,6 +35,38 @@ def list_activities(
         q = q.filter(Activity.is_running == False)  # noqa: E712
     rows = q.order_by(Activity.local_date.desc(), Activity.start_time.desc()).limit(limit).all()
     return [serialize_activity(a) for a in rows]
+
+
+@router.get("/activities/{activity_id}")
+def get_activity_detail(activity_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    act = db.get(Activity, activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    profile = get_profile(db)
+    matched_wo = db.get(PlannedWorkout, act.matched_workout_id) if act.matched_workout_id else None
+    return serialize_activity(act, profile=profile, matched_workout=matched_wo)
+
+
+@router.post("/activities/{activity_id}/refresh-telemetry")
+async def refresh_activity_telemetry_endpoint(activity_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    act = db.get(Activity, activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    profile = get_profile(db)
+    if not act.external_uid.startswith("icu-"):
+        raise HTTPException(status_code=400, detail="Only Intervals.icu synced activities support telemetry refresh")
+    if not profile.intervals_api_key.strip():
+        raise HTTPException(status_code=400, detail="Intervals.icu API key is not configured")
+
+    try:
+        await refresh_activity_from_intervals(db, act, profile)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (httpx.HTTPError, Exception) as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch Intervals.icu streams: {exc}") from exc
+
+    matched_wo = db.get(PlannedWorkout, act.matched_workout_id) if act.matched_workout_id else None
+    return serialize_activity(act, profile=profile, matched_workout=matched_wo)
 
 
 @router.post("/activities", status_code=status.HTTP_201_CREATED)

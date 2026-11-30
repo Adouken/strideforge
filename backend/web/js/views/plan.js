@@ -282,9 +282,15 @@ export function renderPlan(root, dash, ctx) {
                 ? "badge-coral"
                 : "badge-muted";
 
+          const isRun = wo.category === "run" || wo.category === "race";
+          const tapTargetAttr = wo.matched_activity_id
+            ? `data-tap-act="${esc(wo.matched_activity_id)}"`
+            : isRun
+              ? `data-tap-wo="${esc(wo.id)}"`
+              : "";
           return `
             <div class="row-item">
-              <div class="row-left">
+              <div class="row-left plan-wo-tap" ${tapTargetAttr} ${tapTargetAttr ? `style="cursor:pointer;flex:1;"` : ""}>
                 <div class="day-pill">
                   <div class="dow">${esc(dp.dow)}</div>
                   <div class="dom num">${dp.dom}</div>
@@ -302,7 +308,8 @@ export function renderPlan(root, dash, ctx) {
                 </div>
               </div>
               <div class="row-right">
-                ${wo.category === "run" || wo.category === "race" ? `<button class="btn btn-sm btn-watch" data-id="${esc(wo.id)}">⌚</button>` : ""}
+                ${wo.matched_activity_id ? `<button class="btn btn-primary btn-sm btn-wo-metrics" data-act-id="${esc(wo.matched_activity_id)}">📊 Metrics</button>` : ""}
+                ${isRun ? `<button class="btn btn-sm btn-watch" data-id="${esc(wo.id)}">⌚</button>` : ""}
                 ${wo.category === "strength" || wo.category === "mobility" ? `<button class="btn btn-primary btn-sm btn-strength-studio" data-id="${esc(wo.id)}">${wo.category === "strength" ? "🏋️ Workout" : "🧘 Flow"}</button>` : ""}
                 <button class="btn btn-sm btn-move" data-id="${esc(wo.id)}">Adjust</button>
               </div>
@@ -374,6 +381,15 @@ export function renderPlan(root, dash, ctx) {
   for (const wk of plan.weeks || []) {
     for (const wo of wk.workouts || []) allWorkouts.set(wo.id, wo);
   }
+  root.querySelectorAll(".plan-wo-tap").forEach((el) => {
+    el.addEventListener("click", () => {
+      if (el.dataset.tapAct) ctx.openActivityDetailModal(el.dataset.tapAct);
+      else if (el.dataset.tapWo) ctx.openWatchCardModal(el.dataset.tapWo);
+    });
+  });
+  root.querySelectorAll(".btn-wo-metrics").forEach((b) => {
+    b.addEventListener("click", () => ctx.openActivityDetailModal(b.dataset.actId));
+  });
   root.querySelectorAll(".btn-watch").forEach((b) => {
     b.addEventListener("click", () => ctx.openWatchCardModal(b.dataset.id));
   });

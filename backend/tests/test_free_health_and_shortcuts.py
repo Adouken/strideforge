@@ -10,9 +10,11 @@ import httpx
 import pytest
 
 from app.crypto import is_encrypted_raw
+from app.database import get_session_factory
+from app.engines.importers import parse_gpx_bytes
 from app.engines.intervals_icu import pull_from_intervals, push_planned_workouts_to_intervals
 from app.engines.plan_generator import generate_plan_bundle
-from app.models import Activity, AthleteProfile
+from app.models import Activity, AthleteProfile, new_id, utc_now_iso
 
 
 def test_health_checkin_encryption_and_fatigue_guardrail(client, auth_headers, tmp_path):
@@ -321,3 +323,205 @@ async def test_intervals_stale_cleanup_and_splits_hr_pull(db_session, tmp_path):
         assert "Rep 1" not in str(raw_cols)
     finally:
         conn.close()
+
+
+@pytest.mark.anyio
+async def test_intervals_km_splits_hr_per_km_and_activity_detail_api(client, auth_headers, tmp_path):
+    today_iso = date.today().isoformat()
+    monday = (date.today() - timedelta(days=date.today().weekday())).isoformat()
+    created = client.post(
+        "/api/v1/plans",
+        headers=auth_headers,
+        json={"plan_type": "race_5k", "start_date": monday, "vdot": 42.0, "days_per_week": 4},
+    )
+    assert created.status_code == 201
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path.endswith("/activities"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "stream-run-1",
+                        "type": "Run",
+                        "name": "Morning 3.4K Progressive",
+                        "start_date_local": f"{today_iso}T07:30:00",
+                        "moving_time": 972,
+                        "elapsed_time": 1002,
+                        "distance": 3400,
+                        "average_heartrate": 157,
+                        "max_heartrate": 178,
+                        "calories": 245,
+                        "total_elevation_gain": 21,
+                        "average_cadence": 88,
+                    }
+                ],
+            )
+        if request.method == "GET" and path.endswith("/activity/stream-run-1/streams.json"):
+            return httpx.Response(
+                200,
+                json=[
+                    {"type": "time", "data": [0, 150, 300, 330, 470, 610, 750, 890, 1002]},
+                    {"type": "distance", "data": [0, 500, 1000, 1000, 1500, 2000, 2500, 3000, 3400]},
+                    {"type": "heartrate", "data": [132, 140, 148, 120, 152, 158, 165, 171, 178]},
+                    {"type": "altitude", "data": [10.0, 14.0, 18.0, 18.0, 20.0, 16.0, 22.0, 25.0, 25.0]},
+                    {"type": "cadence", "data": [84, 85, 86, 0, 88, 89, 90, 91, 92]},
+                ],
+            )
+        if request.method == "GET" and path.endswith("/activity/stream-run-1/intervals"):
+            return httpx.Response(
+                200,
+                json=[
+                    {"type": "WARMUP", "distance": 1000, "moving_time": 300, "average_heartrate": 140},
+                    {"type": "WORK", "label": "Tempo Block", "distance": 2400, "moving_time": 672, "average_heartrate": 165},
+                ],
+            )
+        if request.method == "GET" and path.endswith("/wellness"):
+            return httpx.Response(200, json=[])
+        return httpx.Response(404)
+
+    factory = get_session_factory()
+    with factory() as db:
+        profile = db.get(AthleteProfile, "default")
+        profile.intervals_athlete_id = "i777"
+        profile.intervals_api_key = "fake-icu-key"
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as mock_client:
+            pull_res = await pull_from_intervals(db, profile, client=mock_client)
+        assert pull_res["activities_created"] == 1
+        act = db.query(Activity).filter(Activity.external_uid == "icu-stream-run-1").one()
+        act_id = act.id
+
+    detail = client.get(f"/api/v1/activities/{act_id}", headers=auth_headers)
+    assert detail.status_code == 200
+    body = detail.json()
+    assert len(body["splits"]) == 4
+    assert body["splits"][0]["label"] == "Km 1"
+    assert body["splits"][0]["duration_s"] == 300.0
+    assert body["splits"][0]["avg_hr"] == 140.0
+    # Stationary 30s stop at 1000m (HR 120) must be excluded from Km 2
+    assert body["splits"][1]["label"] == "Km 2"
+    assert body["splits"][1]["duration_s"] == 280.0
+    assert body["splits"][1]["avg_hr"] == 155.0
+    assert body["splits"][3]["label"] == "Km 4 (0.40k)"
+    assert body["splits"][3]["avg_hr"] == 178.0
+    assert body["avg_cadence"] == 176.0
+    assert len(body["laps"]) == 2
+    assert body["laps"][1]["label"] == "Tempo Block"
+    assert len(body["hr_zones_breakdown"]) == 5
+    assert round(sum(z["pct"] for z in body["hr_zones_breakdown"]), 0) == 100.0
+
+    conn = sqlite3.connect(str(tmp_path / "data" / "strideforge.db"))
+    try:
+        raw_cols = conn.execute(
+            "SELECT splits_json, laps_json, hr_series_json FROM activities WHERE external_uid='icu-stream-run-1'"
+        ).fetchone()
+        assert all(is_encrypted_raw(c) for c in raw_cols)
+        assert "Tempo Block" not in str(raw_cols)
+    finally:
+        conn.close()
+
+
+def test_refresh_activity_telemetry_backfills_existing_icu_run(client, auth_headers, monkeypatch):
+    client.put(
+        "/api/v1/settings",
+        headers=auth_headers,
+        json={"intervals_athlete_id": "i555", "intervals_api_key": "valid-icu-key"},
+    )
+    now_iso = utc_now_iso()
+    today_iso = date.today().isoformat()
+    factory = get_session_factory()
+    with factory() as db:
+        icu_act = Activity(
+            id=new_id("act"),
+            external_uid="icu-legacy-55",
+            source="intervals_icu",
+            sport_type="running",
+            is_running=True,
+            name="Old Synced Run",
+            start_time=now_iso,
+            local_date=today_iso,
+            duration_s=620,
+            distance_m=2100.0,
+            avg_pace_sec_km=295.2,
+            splits_json="[]",
+            laps_json="[]",
+            hr_series_json="[]",
+            created_at=now_iso,
+            updated_at=now_iso,
+        )
+        man_act = Activity(
+            id=new_id("act"),
+            external_uid="manual-only-1",
+            source="manual",
+            sport_type="running",
+            is_running=True,
+            name="Manual Run",
+            start_time=now_iso,
+            local_date=today_iso,
+            duration_s=1500,
+            distance_m=5000.0,
+            avg_pace_sec_km=300.0,
+            created_at=now_iso,
+            updated_at=now_iso,
+        )
+        db.add_all([icu_act, man_act])
+        db.commit()
+        icu_id, man_id = icu_act.id, man_act.id
+
+    assert client.post(f"/api/v1/activities/{man_id}/refresh-telemetry", headers=auth_headers).status_code == 400
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/activity/legacy-55/streams.json"):
+            return httpx.Response(
+                200,
+                json=[
+                    {"type": "time", "data": [0, 290, 585, 620]},
+                    {"type": "distance", "data": [0, 1000, 2000, 2100]},
+                    {"type": "heartrate", "data": [138, 150, 162, 168]},
+                ],
+            )
+        if path.endswith("/activity/legacy-55/intervals"):
+            return httpx.Response(200, json=[])
+        if path.endswith("/activity/legacy-55"):
+            return httpx.Response(200, json={"average_heartrate": 154, "max_heartrate": 168, "average_cadence": 86})
+        return httpx.Response(404)
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "app.engines.intervals_icu.httpx.AsyncClient",
+        lambda *args, **kwargs: real_async_client(transport=httpx.MockTransport(handler)),
+    )
+
+    refreshed = client.post(f"/api/v1/activities/{icu_id}/refresh-telemetry", headers=auth_headers)
+    assert refreshed.status_code == 200
+    rdata = refreshed.json()
+    assert len(rdata["splits"]) == 3
+    assert rdata["splits"][0]["label"] == "Km 1"
+    assert rdata["splits"][0]["avg_hr"] == 144.0
+    assert rdata["avg_hr"] == 154.0
+    assert rdata["avg_cadence"] == 172.0
+    assert len(rdata["hr_zones_breakdown"]) == 5
+
+
+def test_gpx_splits_include_hr_and_labels():
+    today_iso = date.today().isoformat()
+    gpx = f"""<?xml version="1.0" encoding="UTF-8"?>
+    <gpx version="1.1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+      <trk><name>GPX HR Run</name><trkseg>
+        <trkpt lat="50.9097" lon="-1.4044"><ele>10</ele><time>{today_iso}T07:00:00Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>138</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+        <trkpt lat="50.9197" lon="-1.4044"><ele>22</ele><time>{today_iso}T07:05:10Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>156</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+        <trkpt lat="50.9235" lon="-1.4044"><ele>25</ele><time>{today_iso}T07:07:20Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>164</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+      </trkseg></trk>
+    </gpx>""".encode("utf-8")
+
+    acts = parse_gpx_bytes(gpx, "hr_run.gpx")
+    assert len(acts) == 1
+    splits = acts[0]["splits"]
+    assert len(splits) >= 2
+    assert splits[0]["label"] == "Km 1"
+    assert splits[0]["kind"] == "km"
+    assert splits[0]["avg_hr"] == 147.0
+    assert splits[0]["elev_gain_m"] == 12.0
