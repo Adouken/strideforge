@@ -296,3 +296,146 @@ export function renderSplitsTableHTML(splits, hrZones = []) {
     </div>
   `;
 }
+
+export function renderSleepTrendSVG(series, targetHours = 7.5) {
+  const days = Array.isArray(series) ? series : [];
+  const logged = days.filter((d) => Number(d?.sleep_hours || 0) > 0);
+  if (!logged.length) {
+    return `<div class="muted" style="padding:16px 0;text-align:center;font-size:12px;">No sleep duration logged yet — sync Intervals Companion, Apple Shortcuts, or tap + Log Sleep.</div>`;
+  }
+
+  const W = 540;
+  const H = 155;
+  const padT = 14;
+  const padB = 24;
+  const chartH = H - padT - padB;
+  const goal = Number(targetHours || 7.5);
+  const maxY = Math.max(10.0, goal + 1.5, ...logged.map((d) => Number(d.sleep_hours || 0)));
+  const slot = W / Math.max(1, days.length);
+  const barW = Math.max(6, Math.min(28, slot * 0.62));
+  const goalY = padT + (1 - Math.min(1, goal / maxY)) * chartH;
+  const labelEvery = days.length > 16 ? 5 : 2;
+
+  const bars = days
+    .map((d, i) => {
+      const h = Number(d?.sleep_hours || 0);
+      const x = i * slot + (slot - barW) / 2;
+      const lbl = String(d?.date || "").slice(5);
+      const barH = h > 0 ? Math.max(4, (h / maxY) * chartH) : 3;
+      const y = padT + chartH - barH;
+      const fill =
+        h <= 0
+          ? "rgba(148,163,184,0.22)"
+          : h >= goal - 0.25
+            ? "#10B981"
+            : h >= goal - 1.25
+              ? "#F59E0B"
+              : "#EF4444";
+      const tip =
+        h > 0
+          ? `${d.date}: ${h.toFixed(1)}h${d.sleep_score ? ` (Score ${Math.round(d.sleep_score)})` : ""}`
+          : `${d.date}: No sleep data`;
+      return `
+        <g>
+          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="3" fill="${fill}">
+            <title>${esc(tip)}</title>
+          </rect>
+          ${i % labelEvery === 0 ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle" fill="#64748B" font-size="10">${esc(lbl)}</text>` : ""}
+        </g>
+      `;
+    })
+    .join("");
+
+  return `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:155px;display:block;">
+      <line x1="0" y1="${padT + chartH}" x2="${W}" y2="${padT + chartH}" stroke="rgba(148,163,184,0.22)" />
+      <line x1="0" y1="${goalY.toFixed(1)}" x2="${W}" y2="${goalY.toFixed(1)}" stroke="rgba(99,102,241,0.65)" stroke-width="1.5" stroke-dasharray="4 3" />
+      <text x="${W - 4}" y="${Math.max(10, goalY - 4).toFixed(1)}" text-anchor="end" fill="#818CF8" font-size="10">${goal.toFixed(1)}h goal</text>
+      ${bars}
+    </svg>
+  `;
+}
+
+export function renderBiometricsTrendSVG(series) {
+  const days = Array.isArray(series) ? series : [];
+  const hrvPts = days.map((d, i) => ({ i, v: Number(d?.hrv_ms || 0), date: d?.date })).filter((p) => p.v > 0);
+  const rhrPts = days.map((d, i) => ({ i, v: Number(d?.resting_hr || 0), date: d?.date })).filter((p) => p.v > 0);
+  if (hrvPts.length < 2 && rhrPts.length < 2) {
+    return `<div class="muted" style="padding:16px 0;text-align:center;font-size:12px;">Sync at least 2 days of HRV or Resting HR to plot trends.</div>`;
+  }
+
+  const W = 540;
+  const H = 155;
+  const padX = 10;
+  const padY = 12;
+  const plotH = H - padY * 2 - 16;
+  const n = Math.max(2, days.length);
+  const xFor = (idx) => padX + (idx / (n - 1)) * (W - padX * 2);
+
+  let hrvPoly = "";
+  let hrvDots = "";
+  if (hrvPts.length >= 2) {
+    const minH = Math.min(...hrvPts.map((p) => p.v)) - 5;
+    const maxH = Math.max(...hrvPts.map((p) => p.v)) + 5;
+    const spanH = Math.max(10, maxH - minH);
+    const coords = hrvPts.map((p) => ({
+      x: xFor(p.i),
+      y: padY + (1 - (p.v - minH) / spanH) * plotH,
+      p,
+    }));
+    hrvPoly = `<polyline fill="none" stroke="#6366F1" stroke-width="2.3" stroke-linejoin="round" points="${coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ")}" />`;
+    hrvDots = coords
+      .map((c) => `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="2.8" fill="#818CF8"><title>${esc(c.p.date)}: HRV ${Math.round(c.p.v)} ms</title></circle>`)
+      .join("");
+  }
+
+  let rhrPoly = "";
+  let rhrDots = "";
+  if (rhrPts.length >= 2) {
+    const minR = Math.min(...rhrPts.map((p) => p.v)) - 3;
+    const maxR = Math.max(...rhrPts.map((p) => p.v)) + 3;
+    const spanR = Math.max(6, maxR - minR);
+    const coords = rhrPts.map((p) => ({
+      x: xFor(p.i),
+      y: padY + (1 - (p.v - minR) / spanR) * plotH,
+      p,
+    }));
+    rhrPoly = `<polyline fill="none" stroke="#EF4444" stroke-width="2" stroke-dasharray="4 3" points="${coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ")}" />`;
+    rhrDots = coords
+      .map((c) => `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="2.5" fill="#F87171"><title>${esc(c.p.date)}: Resting HR ${Math.round(c.p.v)} bpm</title></circle>`)
+      .join("");
+  }
+
+  return `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:155px;display:block;">
+      ${hrvPoly}
+      ${hrvDots}
+      ${rhrPoly}
+      ${rhrDots}
+      <text x="${padX}" y="${H - 3}" fill="#818CF8" font-size="10">● HRV (ms)</text>
+      <text x="${padX + 90}" y="${H - 3}" fill="#F87171" font-size="10">-- Resting HR (bpm)</text>
+    </svg>
+  `;
+}
+
+export function renderReadinessBreakdownHTML(breakdown) {
+  if (!Array.isArray(breakdown) || !breakdown.length) return "";
+  return `
+    <div style="display:flex;flex-direction:column;gap:4px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+      ${breakdown
+        .map((item) => {
+          const d = Number(item.delta || 0);
+          const isBase = item.factor === "base";
+          const deltaStr = isBase ? `${Math.round(d)}` : `${d > 0 ? "+" : ""}${d.toFixed(1)}`;
+          const cls = isBase ? "muted" : d > 0 ? "emerald" : d < 0 ? "coral" : "muted";
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;">
+              <span><b>${esc(item.label)}</b> <span class="muted">${esc(item.detail || "")}</span></span>
+              <span class="num ${cls}" style="font-weight:700;white-space:nowrap;">${esc(deltaStr)}</span>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+}

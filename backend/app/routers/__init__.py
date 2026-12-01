@@ -47,6 +47,7 @@ def serialize_profile(profile: AthleteProfile) -> dict[str, Any]:
         "easy_target_mode": profile.easy_target_mode,
         "treadmill_incline_pct": profile.treadmill_incline_pct,
         "strength_equipment": getattr(profile, "strength_equipment", "dumbbells"),
+        "sleep_target_hours": round(float(getattr(profile, "sleep_target_hours", 7.5) or 7.5), 1),
         "intervals_athlete_id": profile.intervals_athlete_id,
         "intervals_configured": bool(profile.intervals_api_key.strip()),
         "intervals_auto_sync": profile.intervals_auto_sync,
@@ -335,13 +336,17 @@ def serialize_shoe(shoe: Shoe) -> dict[str, Any]:
     }
 
 
-def serialize_readiness(row: DailyReadiness | None) -> dict[str, Any]:
+def serialize_readiness(
+    row: DailyReadiness | None,
+    breakdown: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     if row is None:
         return {
             "date": None,
             "hrv_ms": None,
             "resting_hr": None,
             "sleep_hours": None,
+            "sleep_score": None,
             "vo2_max": None,
             "body_weight_kg": None,
             "running_load": 0.0,
@@ -355,12 +360,14 @@ def serialize_readiness(row: DailyReadiness | None) -> dict[str, Any]:
             "soreness_score": None,
             "energy_score": None,
             "notes": "",
+            "breakdown": breakdown or [],
         }
     return {
         "date": row.date,
         "hrv_ms": row.hrv_ms,
         "resting_hr": row.resting_hr,
         "sleep_hours": row.sleep_hours,
+        "sleep_score": getattr(row, "sleep_score", None),
         "vo2_max": row.vo2_max,
         "body_weight_kg": row.body_weight_kg,
         "running_load": row.running_load,
@@ -374,4 +381,5 @@ def serialize_readiness(row: DailyReadiness | None) -> dict[str, Any]:
         "soreness_score": row.soreness_score,
         "energy_score": row.energy_score,
         "notes": row.notes or "",
+        "breakdown": breakdown if breakdown is not None else getattr(row, "_breakdown", []),
     }

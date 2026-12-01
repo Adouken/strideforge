@@ -38,6 +38,7 @@ class AthleteProfile(Base):
     easy_target_mode: Mapped[str] = mapped_column(String(16), default="pace_cap")  # pace_cap | hr_zone2 | open
     treadmill_incline_pct: Mapped[float] = mapped_column(Float, default=1.0)
     strength_equipment: Mapped[str] = mapped_column(String(24), default="dumbbells")  # bodyweight | dumbbells | gym
+    sleep_target_hours: Mapped[float] = mapped_column(Float, default=7.5, server_default="7.5")
     intervals_athlete_id: Mapped[str] = mapped_column(String(64), default="0")
     intervals_api_key: Mapped[str] = mapped_column(EncryptedText, default="")
     intervals_auto_sync: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -200,6 +201,7 @@ class DailyReadiness(Base):
     hrv_ms: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
     resting_hr: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
     sleep_hours: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    sleep_score: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
     vo2_max: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
     body_weight_kg: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
     running_load: Mapped[float] = mapped_column(EncryptedFloat, default=0.0)

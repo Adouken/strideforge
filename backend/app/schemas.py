@@ -24,6 +24,7 @@ class ProfileSettingsUpdate(BaseModel):
     easy_target_mode: Optional[Literal["pace_cap", "hr_zone2", "open"]] = None
     treadmill_incline_pct: Optional[float] = Field(default=None, ge=0.0, le=15.0)
     strength_equipment: Optional[Literal["bodyweight", "dumbbells", "gym"]] = None
+    sleep_target_hours: Optional[float] = Field(default=None, ge=4.0, le=12.0)
     intervals_athlete_id: Optional[str] = Field(default=None, max_length=64)
     intervals_api_key: Optional[str] = Field(default=None, max_length=256)
     intervals_auto_sync: Optional[bool] = None
@@ -200,6 +201,7 @@ class HealthCheckinRequest(BaseModel):
     hrv_ms: Optional[float] = Field(default=None, ge=5.0, le=300.0)
     resting_hr: Optional[float] = Field(default=None, ge=25.0, le=140.0)
     sleep_hours: Optional[float] = Field(default=None, ge=0.0, le=24.0)
+    sleep_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     vo2_max: Optional[float] = Field(default=None, ge=15.0, le=95.0)
     body_weight_kg: Optional[float] = Field(default=None, ge=25.0, le=250.0)
     soreness_score: Optional[int] = Field(default=None, ge=0, le=5)

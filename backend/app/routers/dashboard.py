@@ -3,23 +3,27 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+import hashlib
 from typing import Any
 
 from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..auth import require_auth
 from ..database import get_db
 from ..engines.baseline import assess_baseline
-from ..engines.readiness import recalculate_readiness_series
+from ..engines.readiness import compute_sleep_summary, recalculate_readiness_series
 from ..engines.vdot import KM_TO_MI, format_duration, predict_race_time
 from ..models import (
     Activity,
     AdaptationProposal,
+    AthleteProfile,
     DailyReadiness,
     PlanWeek,
     PlannedWorkout,
     Shoe,
+    StrengthLog,
     TrainingPlan,
 )
 from ..schemas import WidgetNextWorkout, WidgetSummaryResponse
@@ -35,6 +39,41 @@ from . import (
 )
 
 router = APIRouter(prefix="/api/v1", tags=["dashboard"], dependencies=[Depends(require_auth)])
+
+
+def compute_state_version(db: Session, profile: AthleteProfile) -> str:
+    """Fast metadata digest across unencrypted counts/timestamps for UI live-refresh polling."""
+    act_agg = db.query(func.count(Activity.id), func.max(Activity.updated_at)).one()
+    ready_agg = db.query(func.count(DailyReadiness.date), func.max(DailyReadiness.updated_at)).one()
+    wo_agg = db.query(func.count(PlannedWorkout.id), func.max(PlannedWorkout.updated_at)).one()
+    plan_agg = db.query(func.count(TrainingPlan.id), func.max(TrainingPlan.updated_at)).one()
+    prop_agg = db.query(
+        func.count(AdaptationProposal.id),
+        func.max(AdaptationProposal.resolved_at),
+        func.max(AdaptationProposal.created_at),
+    ).one()
+    shoe_agg = db.query(func.count(Shoe.id), func.max(Shoe.updated_at)).one()
+    slog_agg = db.query(func.count(StrengthLog.id), func.max(StrengthLog.updated_at)).one()
+
+    parts = [
+        date.today().isoformat(),
+        profile.updated_at or "",
+        profile.last_intervals_sync_at or "",
+        profile.last_shortcut_sync_at or "",
+        profile.last_hae_webhook_at or "",
+        *[str(x or "") for row in (act_agg, ready_agg, wo_agg, plan_agg, prop_agg, shoe_agg, slog_agg) for x in row],
+    ]
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+@router.get("/state-version")
+def get_state_version(db: Session = Depends(get_db)) -> dict[str, Any]:
+    profile = get_profile(db)
+    return {
+        "version": compute_state_version(db, profile),
+        "last_sync_at": profile.last_intervals_sync_at or profile.last_shortcut_sync_at,
+        "server_date": date.today().isoformat(),
+    }
 
 
 @router.get("/dashboard")
@@ -130,9 +169,12 @@ def get_dashboard(db: Session = Depends(get_db)) -> dict[str, Any]:
         .all()
     )
     shoes = db.query(Shoe).order_by(Shoe.retired.asc(), Shoe.is_default.desc()).all()
+    sleep_summary = compute_sleep_summary(db, profile, days=14)
+    state_version = compute_state_version(db, profile)
 
     return {
         "today": today_iso,
+        "state_version": state_version,
         "profile": serialize_profile(profile),
         "plan": plan_summary,
         "current_week": current_week,
@@ -142,6 +184,7 @@ def get_dashboard(db: Session = Depends(get_db)) -> dict[str, Any]:
         "weekly_target_km": round(float(weekly_target_km), 1),
         "days_to_race": days_to_race,
         "readiness": serialize_readiness(latest_r),
+        "sleep_summary": sleep_summary,
         "pending_proposals": [serialize_proposal(p) for p in pending_props],
         "recent_activities": [serialize_activity(a) for a in recent_acts],
         "shoes": [serialize_shoe(s) for s in shoes],
@@ -151,6 +194,8 @@ def get_dashboard(db: Session = Depends(get_db)) -> dict[str, Any]:
 @router.get("/analytics")
 def get_analytics(db: Session = Depends(get_db)) -> dict[str, Any]:
     profile = get_profile(db)
+    latest_r = recalculate_readiness_series(db, profile, days=45)
+    db.commit()
     today = date.today()
     cutoff_84 = (today - timedelta(days=84)).isoformat()
 
@@ -196,11 +241,14 @@ def get_analytics(db: Session = Depends(get_db)) -> dict[str, Any]:
                 b["cross_count"] += 1
 
     baseline = assess_baseline(db, profile)
+    sleep_summary = compute_sleep_summary(db, profile, days=30)
     return {
         "profile": serialize_profile(profile),
         "baseline": baseline,
         "weekly_series": list(weekly_buckets.values()),
         "readiness_series": [serialize_readiness(r) for r in readiness_rows],
+        "readiness_breakdown": getattr(latest_r, "_breakdown", []),
+        "sleep_summary": sleep_summary,
         "shoes": [serialize_shoe(s) for s in db.query(Shoe).order_by(Shoe.retired.asc()).all()],
     }
 

@@ -308,7 +308,17 @@ def post_health_checkin(payload: HealthCheckinRequest, db: Session = Depends(get
         row = DailyReadiness(date=d_iso, source="checkin", updated_at=now_iso)
         db.add(row)
 
-    for field in ("hrv_ms", "resting_hr", "sleep_hours", "vo2_max", "body_weight_kg", "soreness_score", "energy_score", "notes"):
+    for field in (
+        "hrv_ms",
+        "resting_hr",
+        "sleep_hours",
+        "sleep_score",
+        "vo2_max",
+        "body_weight_kg",
+        "soreness_score",
+        "energy_score",
+        "notes",
+    ):
         val = getattr(payload, field)
         if val is not None:
             setattr(row, field, val)
@@ -316,11 +326,12 @@ def post_health_checkin(payload: HealthCheckinRequest, db: Session = Depends(get
 
     db.flush()
     recalculate_readiness_series(db, profile)
+    breakdown = getattr(row, "_breakdown", [])
     props = evaluate_adaptations(db, profile)
     db.commit()
     db.refresh(row)
 
-    return {"status": "ok", "readiness": serialize_readiness(row), "new_proposals": len(props)}
+    return {"status": "ok", "readiness": serialize_readiness(row, breakdown=breakdown), "new_proposals": len(props)}
 
 
 @router.post("/shortcuts/health-sync")
@@ -341,6 +352,9 @@ def shortcut_health_sync(payload: dict[str, Any], db: Session = Depends(get_db))
     )
     assume_sleep_min = payload.get("sleep_hours") in (None, "") and payload.get("sleep") in (None, "") and payload.get("sleep_minutes") not in (None, "")
     sleep_h = _parse_sleep_hours(raw_sleep, assume_minutes=assume_sleep_min)
+    sleep_score = _parse_flexible_float(payload.get("sleep_score") or payload.get("sleep_quality_score"))
+    if sleep_score is not None and not (0.0 <= sleep_score <= 100.0):
+        sleep_score = None
 
     vo2 = _parse_flexible_float(payload.get("vo2_max") or payload.get("vo2max"))
     if vo2 is not None and not (15.0 <= vo2 <= 95.0):
@@ -370,6 +384,7 @@ def shortcut_health_sync(payload: dict[str, Any], db: Session = Depends(get_db))
         "hrv_ms": round(hrv, 1) if hrv is not None else None,
         "resting_hr": round(rhr, 1) if rhr is not None else None,
         "sleep_hours": sleep_h,
+        "sleep_score": round(sleep_score, 1) if sleep_score is not None else None,
         "vo2_max": round(vo2, 1) if vo2 is not None else None,
         "body_weight_kg": weight_kg,
         "soreness_score": soreness,
@@ -386,6 +401,7 @@ def shortcut_health_sync(payload: dict[str, Any], db: Session = Depends(get_db))
 
     db.flush()
     recalculate_readiness_series(db, profile)
+    breakdown = getattr(row, "_breakdown", [])
     props = evaluate_adaptations(db, profile)
     db.commit()
     db.refresh(row)
@@ -399,7 +415,7 @@ def shortcut_health_sync(payload: dict[str, Any], db: Session = Depends(get_db))
         "status": "ok",
         "date": d_iso,
         "updated_fields": updated_fields,
-        "readiness": serialize_readiness(row),
+        "readiness": serialize_readiness(row, breakdown=breakdown),
         "message": msg,
         "new_proposals": len(props),
     }
@@ -526,10 +542,13 @@ def get_settings_endpoint(db: Session = Depends(get_db)) -> dict[str, Any]:
 def update_settings_endpoint(payload: ProfileSettingsUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
     profile = get_profile(db)
     vdot_changed = False
+    sleep_target_changed = False
     for field, val in payload.model_dump(exclude_none=True).items():
         if field == "current_vdot" and abs(float(val) - profile.current_vdot) >= 0.05:
             vdot_changed = True
             profile.vdot_source = "manual"
+        if field == "sleep_target_hours" and abs(float(val) - getattr(profile, "sleep_target_hours", 7.5)) >= 0.05:
+            sleep_target_changed = True
         setattr(profile, field, val)
     profile.updated_at = utc_now_iso()
 
@@ -537,6 +556,8 @@ def update_settings_endpoint(payload: ProfileSettingsUpdate, db: Session = Depen
         plan = db.query(TrainingPlan).filter(TrainingPlan.status == "active").first()
         if plan:
             repace_future_workouts(db, plan, profile.current_vdot, profile)
+    if sleep_target_changed:
+        recalculate_readiness_series(db, profile)
 
     db.commit()
     return serialize_profile(profile)

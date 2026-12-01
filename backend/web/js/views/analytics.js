@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { renderReadinessTrendSVG, renderWeeklyLoadSVG } from "../charts.js";
+import { renderBiometricsTrendSVG, renderReadinessTrendSVG, renderSleepTrendSVG, renderWeeklyLoadSVG } from "../charts.js";
 import { esc, fmtDist, fmtPace, fmtPaceRange, state } from "../format.js";
 
 function openAddShoeModal(ctx) {
@@ -66,7 +66,9 @@ function openAddShoeModal(ctx) {
 export async function renderAnalytics(root, dash, ctx) {
   const analytics = await api.getAnalytics();
   state.analytics = analytics;
-  const { profile, baseline, weekly_series, readiness_series, shoes } = analytics;
+  const { profile, baseline, weekly_series, readiness_series, sleep_summary, shoes } = analytics;
+  const sleepTarget = Number(sleep_summary?.target_hours || profile.sleep_target_hours || 7.5);
+  const bioSeries30 = (readiness_series || []).slice(-30);
   const paces = profile.training_paces || {};
 
   const predRows = (profile.race_predictions || [])
@@ -160,6 +162,27 @@ export async function renderAnalytics(root, dash, ctx) {
           </div>
         </div>
         ${renderReadinessTrendSVG(readiness_series)}
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="glass-card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Sleep Duration vs Goal (30d)</div>
+            <div class="card-sub">7d avg: ${sleep_summary?.avg_7d_hours ? `${Number(sleep_summary.avg_7d_hours).toFixed(1)}h` : "—"} · 3-night debt: ${sleep_summary?.sleep_debt_3d_hours > 0 ? `-${Number(sleep_summary.sleep_debt_3d_hours).toFixed(1)}h` : "0.0h"}</div>
+          </div>
+        </div>
+        ${renderSleepTrendSVG(bioSeries30, sleepTarget)}
+      </div>
+      <div class="glass-card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">HRV &amp; Resting Heart Rate (30d)</div>
+            <div class="card-sub">7d avg HRV: ${sleep_summary?.avg_7d_hrv ? `${Math.round(sleep_summary.avg_7d_hrv)} ms` : "—"} · 7d avg RHR: ${sleep_summary?.avg_7d_rhr ? `${Math.round(sleep_summary.avg_7d_rhr)} bpm` : "—"}</div>
+          </div>
+        </div>
+        ${renderBiometricsTrendSVG(bioSeries30)}
       </div>
     </div>
 

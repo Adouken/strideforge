@@ -41,6 +41,7 @@ export const api = {
   login: (passphrase) => request("/api/v1/auth/login", { method: "POST", body: { passphrase } }),
   logout: () => request("/api/v1/auth/logout", { method: "POST" }),
 
+  getStateVersion: () => request("/api/v1/state-version"),
   getDashboard: () => request("/api/v1/dashboard"),
   getAnalytics: () => request("/api/v1/analytics"),
   getBaseline: () => request("/api/v1/baseline"),

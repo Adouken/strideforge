@@ -32,6 +32,8 @@ const TAB_TITLES = {
 
 let currentTab = "today";
 let activeModalTimer = null;
+let currentStateVersion = null;
+let lastVersionCheckMs = 0;
 
 function stopModalTimer() {
   if (activeModalTimer) {
@@ -77,8 +79,11 @@ function updateNavActive() {
 }
 
 export async function refreshDashboard() {
+  state.activities = null;
+  state.analytics = null;
   const dash = await api.getDashboard();
   state.dashboard = dash;
+  currentStateVersion = dash.state_version || currentStateVersion;
 
   const planLbl = dash.plan ? `${dash.plan.name}` : "No Active Plan";
   document.getElementById("sidebar-plan-label").textContent = planLbl;
@@ -95,10 +100,43 @@ export async function refreshDashboard() {
   await renderCurrentTab();
 }
 
+async function checkForUpdatesAndRefresh({ force = false } = {}) {
+  const shell = document.getElementById("app-shell");
+  if (!shell || shell.classList.contains("hidden")) return;
+  const now = Date.now();
+  if (!force && now - lastVersionCheckMs < 3000) return;
+  lastVersionCheckMs = now;
+  try {
+    const res = await api.getStateVersion();
+    if (res?.version && res.version !== currentStateVersion) {
+      await refreshDashboard();
+    }
+  } catch {
+    // Ignore transient network check errors
+  }
+}
+
+async function manualRefresh() {
+  const btns = [
+    document.getElementById("btn-refresh-top"),
+    document.getElementById("btn-refresh-sidebar"),
+  ].filter(Boolean);
+  btns.forEach((b) => (b.disabled = true));
+  try {
+    await refreshDashboard();
+    showToast("Page refreshed");
+  } catch (err) {
+    showToast(err.message || "Refresh failed");
+  } finally {
+    btns.forEach((b) => (b.disabled = false));
+  }
+}
+
 export async function navigateTo(tab) {
   currentTab = tab;
   updateNavActive();
   await renderCurrentTab();
+  checkForUpdatesAndRefresh();
 }
 
 async function renderCurrentTab() {
@@ -886,14 +924,20 @@ export async function openHealthCheckinModal(targetDate = todayISO()) {
           <input type="number" name="sleep_hours" step="0.1" min="0" max="24" value="${checkin.sleep_hours ?? ""}" placeholder="e.g. 7.5" />
         </label>
         <label class="field">
+          <span>Sleep Score (0–100, optional)</span>
+          <input type="number" name="sleep_score" step="1" min="0" max="100" value="${checkin.sleep_score ?? ""}" placeholder="e.g. 85" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
           <span>Body Weight (kg)</span>
           <input type="number" name="body_weight_kg" step="0.1" min="25" max="250" value="${checkin.body_weight_kg ?? ""}" placeholder="e.g. 72.5" />
         </label>
+        <label class="field">
+          <span>VO2 Max (ml/kg/min, optional)</span>
+          <input type="number" name="vo2_max" step="0.1" min="15" max="95" value="${checkin.vo2_max ?? ""}" placeholder="e.g. 48.5" />
+        </label>
       </div>
-      <label class="field">
-        <span>VO2 Max (ml/kg/min, optional)</span>
-        <input type="number" name="vo2_max" step="0.1" min="15" max="95" value="${checkin.vo2_max ?? ""}" placeholder="e.g. 48.5" />
-      </label>
       <label class="field">
         <span>Notes</span>
         <textarea name="notes" rows="2" placeholder="Calves tight after padel, slept deeply...">${esc(checkin.notes || "")}</textarea>
@@ -935,6 +979,7 @@ export async function openHealthCheckinModal(targetDate = todayISO()) {
           form.hrv_ms.value = c.hrv_ms ?? "";
           form.resting_hr.value = c.resting_hr ?? "";
           form.sleep_hours.value = c.sleep_hours ?? "";
+          form.sleep_score.value = c.sleep_score ?? "";
           form.body_weight_kg.value = c.body_weight_kg ?? "";
           form.vo2_max.value = c.vo2_max ?? "";
           form.notes.value = c.notes || "";
@@ -959,6 +1004,7 @@ export async function openHealthCheckinModal(targetDate = todayISO()) {
             hrv_ms: numOrNull("hrv_ms"),
             resting_hr: numOrNull("resting_hr"),
             sleep_hours: numOrNull("sleep_hours"),
+            sleep_score: numOrNull("sleep_score"),
             body_weight_kg: numOrNull("body_weight_kg"),
             vo2_max: numOrNull("vo2_max"),
             soreness_score: selectedSoreness,
@@ -1222,8 +1268,14 @@ function wireEvents() {
   document.getElementById("btn-unit-top").addEventListener("click", toggleUnitSystem);
   document.getElementById("btn-theme-sidebar").addEventListener("click", toggleTheme);
   document.getElementById("btn-theme-top").addEventListener("click", toggleTheme);
-  document.getElementById("btn-refresh-sidebar").addEventListener("click", refreshDashboard);
+  document.getElementById("btn-refresh-sidebar").addEventListener("click", manualRefresh);
+  document.getElementById("btn-refresh-top")?.addEventListener("click", manualRefresh);
   document.getElementById("btn-settings-top").addEventListener("click", () => navigateTo("settings"));
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkForUpdatesAndRefresh({ force: true });
+  });
+  window.addEventListener("focus", () => checkForUpdatesAndRefresh());
 
   document.getElementById("modal-close").addEventListener("click", closeModal);
   document.getElementById("modal-backdrop").addEventListener("click", (e) => {

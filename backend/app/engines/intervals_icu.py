@@ -588,6 +588,15 @@ async def pull_from_intervals(
         if not isinstance(w, dict) or not w.get("id"):
             continue
         sleep_s = w.get("sleepSecs")
+        raw_ss = w.get("sleepScore")
+        sleep_score = None
+        if raw_ss is not None:
+            try:
+                ss_f = float(raw_ss)
+                if 0.0 <= ss_f <= 100.0:
+                    sleep_score = round(ss_f, 1)
+            except (TypeError, ValueError):
+                pass
         daily_metrics.append(
             {
                 "date": str(w["id"])[:10],
@@ -595,6 +604,7 @@ async def pull_from_intervals(
                 "hrv_ms": w.get("hrv") or w.get("hrvSDNN"),
                 "resting_hr": w.get("restingHR"),
                 "sleep_hours": round(float(sleep_s) / 3600.0, 2) if sleep_s else None,
+                "sleep_score": sleep_score,
                 "vo2_max": w.get("vo2max"),
                 "body_weight_kg": w.get("weight"),
             }
