@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { renderStepProfileSVG } from "../charts.js";
+import { renderReadinessBreakdownHTML, renderSleepTrendSVG, renderStepProfileSVG } from "../charts.js";
 import {
   esc,
   fmtDate,
@@ -188,6 +188,14 @@ export function renderToday(root, dash, ctx) {
           <button class="btn btn-sm" id="btn-today-checkin">+ Check-In</button>
           ${profile.intervals_configured ? `<button class="btn btn-indigo btn-sm" id="btn-today-sync">↻ Sync</button>` : ""}
         </div>
+        ${
+          readiness.breakdown?.length
+            ? `<details style="margin-top:8px;font-size:12px;">
+                 <summary class="muted" style="cursor:pointer;">Score Breakdown (${readiness.breakdown.length} factors)</summary>
+                 ${renderReadinessBreakdownHTML(readiness.breakdown)}
+               </details>`
+            : ""
+        }
       </div>
       <div class="glass-card">
         <div class="kpi-label">Current VDOT</div>
@@ -207,6 +215,79 @@ export function renderToday(root, dash, ctx) {
         }</div>
         ${plan?.goal_summary ? `<div class="progress-track"><div class="progress-fill" style="width:${plan.goal_summary.progress_pct}%;background:var(--indigo);"></div></div>` : ""}
       </div>
+    </div>
+  `;
+
+  const sleep = dash.sleep_summary || {};
+  const latestSleep = sleep.latest;
+  const latestBio = sleep.latest_biometrics || {};
+  const sleepGoal = Number(sleep.target_hours || profile.sleep_target_hours || 7.5);
+  const debtVal = Number(sleep.sleep_debt_3d_hours || 0);
+  const fmtHoursHM = (hrs) => {
+    const v = Number(hrs);
+    if (!Number.isFinite(v) || v <= 0) return "—";
+    const m = Math.round(v * 60);
+    return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+  };
+  let sleepBadgeCls = "badge-muted";
+  let sleepBadgeTxt = "No Sleep Logged";
+  if (latestSleep) {
+    if (debtVal >= 3.0 || latestSleep.sleep_hours < sleepGoal - 1.5) {
+      sleepBadgeCls = "badge-coral";
+      sleepBadgeTxt = "Sleep Debt";
+    } else if (debtVal >= 1.0 || latestSleep.sleep_hours < sleepGoal - 0.3) {
+      sleepBadgeCls = "badge-amber";
+      sleepBadgeTxt = "Slightly Short";
+    } else {
+      sleepBadgeCls = "badge-emerald";
+      sleepBadgeTxt = "Well Rested";
+    }
+  }
+  const hasSleepChart = (sleep.series_14d || []).some((d) => Number(d.sleep_hours || 0) > 0);
+  const sleepCardHtml = `
+    <div class="glass-card">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="card-title">Sleep &amp; Recovery</div>
+          <span class="badge ${sleepBadgeCls}">${esc(sleepBadgeTxt)}</span>
+        </div>
+        <button class="btn btn-sm" id="btn-sleep-checkin">+ Log Sleep</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:${hasSleepChart ? "10px" : "0"};">
+        <div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;">
+          <span class="kpi-label">Last Night Sleep</span>
+          <span class="num" style="font-size:20px;font-weight:800;">${latestSleep ? `${Number(latestSleep.sleep_hours).toFixed(1)}h` : "—"}</span>
+          <span class="muted" style="font-size:11px;">${
+            latestSleep
+              ? `${fmtHoursHM(latestSleep.sleep_hours)}${latestSleep.sleep_score ? ` · Score ${Math.round(latestSleep.sleep_score)}` : ""}${!latestSleep.is_today ? ` · ${fmtDate(latestSleep.date)}` : ""}`
+              : `Goal: ${sleepGoal.toFixed(1)}h / night`
+          }</span>
+        </div>
+        <div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;">
+          <span class="kpi-label">7-Day Sleep Avg</span>
+          <span class="num" style="font-size:20px;font-weight:800;">${sleep.avg_7d_hours ? `${Number(sleep.avg_7d_hours).toFixed(1)}h` : "—"}</span>
+          <span class="muted" style="font-size:11px;">${
+            sleep.nights_logged_7d
+              ? `${sleep.nights_on_target_7d}/${sleep.nights_logged_7d} nights ≥ ${(sleepGoal - 0.2).toFixed(1)}h`
+              : "Sync Sleep via Intervals/Shortcuts"
+          }</span>
+        </div>
+        <div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;">
+          <span class="kpi-label">3-Night Sleep Debt</span>
+          <span class="num ${debtVal >= 3 ? "coral" : debtVal >= 1 ? "amber" : "emerald"}" style="font-size:20px;font-weight:800;">${debtVal > 0 ? `-${debtVal.toFixed(1)}h` : "0.0h"}</span>
+          <span class="muted" style="font-size:11px;">${debtVal > 0 ? `vs ${sleepGoal.toFixed(1)}h nightly target` : "Rested vs nightly goal"}</span>
+        </div>
+        <div class="row-item" style="padding:10px 12px;flex-direction:column;align-items:flex-start;gap:2px;">
+          <span class="kpi-label">HRV &amp; Resting HR</span>
+          <span class="num" style="font-size:18px;font-weight:800;">${latestBio.hrv_ms ? `${Math.round(latestBio.hrv_ms)} ms` : "—"} · ${latestBio.resting_hr ? `${Math.round(latestBio.resting_hr)} bpm` : "—"}</span>
+          <span class="muted" style="font-size:11px;">${
+            sleep.avg_7d_hrv || sleep.avg_7d_rhr
+              ? `7d avg: ${sleep.avg_7d_hrv ? `${Math.round(sleep.avg_7d_hrv)}ms` : "—"} / ${sleep.avg_7d_rhr ? `${Math.round(sleep.avg_7d_rhr)}bpm` : "—"}`
+              : "Awaiting morning vitals"
+          }</span>
+        </div>
+      </div>
+      ${hasSleepChart ? renderSleepTrendSVG(sleep.series_14d, sleepGoal) : ""}
     </div>
   `;
 
@@ -244,6 +325,7 @@ export function renderToday(root, dash, ctx) {
     ${heroHtml}
     ${extraTodayHtml ? `<div class="glass-card"><div class="card-head"><div class="card-title">Also Scheduled Today</div></div><div class="list-stack">${extraTodayHtml}</div></div>` : ""}
     ${kpisHtml}
+    ${sleepCardHtml}
     <div class="glass-card">
       <div class="card-head">
         <div>
@@ -260,6 +342,7 @@ export function renderToday(root, dash, ctx) {
   root.querySelector("#btn-go-import")?.addEventListener("click", () => ctx.navigateTo("activities"));
   root.querySelector("#btn-view-all-acts")?.addEventListener("click", () => ctx.navigateTo("activities"));
   root.querySelector("#btn-today-checkin")?.addEventListener("click", () => ctx.openHealthCheckinModal());
+  root.querySelector("#btn-sleep-checkin")?.addEventListener("click", () => ctx.openHealthCheckinModal());
   root.querySelector("#btn-today-sync")?.addEventListener("click", async () => {
     try {
       const res = await api.syncIntervals(true, true);

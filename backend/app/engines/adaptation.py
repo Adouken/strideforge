@@ -325,6 +325,15 @@ def evaluate_adaptations(db: Session, profile: AthleteProfile) -> list[Adaptatio
             None,
         )
 
+        recent_3d_readiness = (
+            db.query(DailyReadiness)
+            .filter(DailyReadiness.date >= (today - timedelta(days=2)).isoformat())
+            .order_by(DailyReadiness.date.desc())
+            .all()
+        )
+        sleep_vals = [float(r.sleep_hours) for r in recent_3d_readiness if r.sleep_hours is not None and r.sleep_hours > 0]
+        target_sleep = float(getattr(profile, "sleep_target_hours", 7.5) or 7.5)
+
         triggered_reasons: list[str] = []
         if latest_r and latest_r.readiness_score < 55.0:
             triggered_reasons.append(f"Readiness score dipped to {latest_r.readiness_score:.0f}/100 ({latest_r.readiness_status})")
@@ -336,6 +345,12 @@ def evaluate_adaptations(db: Session, profile: AthleteProfile) -> list[Adaptatio
             triggered_reasons.append(
                 f"High morning leg soreness ({high_morning_sore.soreness_score}/5) logged on {high_morning_sore.date}"
             )
+        if len(sleep_vals) >= 2 and mean(sleep_vals) < target_sleep - 1.25:
+            triggered_reasons.append(
+                f"Poor sleep recovery (3-night avg {mean(sleep_vals):.1f}h vs {target_sleep:.1f}h target)"
+            )
+        elif latest_r and latest_r.sleep_hours is not None and latest_r.sleep_hours < 5.5:
+            triggered_reasons.append(f"Short sleep ({latest_r.sleep_hours:.1f}h vs {target_sleep:.1f}h target)")
         if recent_cross and latest_r and latest_r.cross_sport_load > 35:
             sports = ", ".join(sorted({a.sport_type.title() for a in recent_cross}))
             triggered_reasons.append(f"Heavy cross-sport load ({sports}: {latest_r.cross_sport_load:.0f} load)")

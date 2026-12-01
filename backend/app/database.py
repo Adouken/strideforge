@@ -22,6 +22,7 @@ _SCHEMA_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "athlete_profiles": [
         ("treadmill_incline_pct", "REAL NOT NULL DEFAULT 1.0"),
         ("strength_equipment", "VARCHAR(24) NOT NULL DEFAULT 'dumbbells'"),
+        ("sleep_target_hours", "REAL NOT NULL DEFAULT 7.5"),
         ("intervals_auto_pull_minutes", "INTEGER NOT NULL DEFAULT 60"),
         ("intervals_sync_days", "INTEGER NOT NULL DEFAULT 14"),
         ("ai_provider", "VARCHAR(24) NOT NULL DEFAULT 'gemini'"),
@@ -31,6 +32,7 @@ _SCHEMA_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("last_shortcut_sync_at", "VARCHAR(64)"),
     ],
     "daily_readiness": [
+        ("sleep_score", "TEXT"),
         ("soreness_score", "TEXT"),
         ("energy_score", "TEXT"),
         ("notes", "TEXT NOT NULL DEFAULT ''"),
@@ -142,6 +144,7 @@ _ENCRYPTED_COLUMNS: list[tuple[type, str, str, list[str]]] = [
             "hrv_ms",
             "resting_hr",
             "sleep_hours",
+            "sleep_score",
             "vo2_max",
             "body_weight_kg",
             "running_load",
@@ -227,6 +230,7 @@ def seed_defaults(db: Session) -> None:
             vdot_source="default",
             easy_target_mode="pace_cap",
             treadmill_incline_pct=1.0,
+            sleep_target_hours=7.5,
             intervals_athlete_id=settings.intervals_athlete_id,
             intervals_api_key=settings.intervals_api_key,
             intervals_auto_sync=bool(settings.intervals_api_key),

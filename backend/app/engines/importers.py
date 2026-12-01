@@ -717,7 +717,7 @@ def ingest_activities_and_metrics(
         if row is None:
             row = DailyReadiness(date=d_iso, source=m.get("source", "import"), updated_at=now_iso)
             db.add(row)
-        for field in ("hrv_ms", "resting_hr", "sleep_hours", "vo2_max", "body_weight_kg"):
+        for field in ("hrv_ms", "resting_hr", "sleep_hours", "sleep_score", "vo2_max", "body_weight_kg"):
             if m.get(field) is not None:
                 setattr(row, field, float(m[field]))
         row.updated_at = now_iso
