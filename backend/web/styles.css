@@ -24,6 +24,10 @@
   --radius-sm: 12px;
   --shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  --diagram-bg: rgba(11, 14, 20, 0.65);
+  --diagram-fg: #E2E8F0;
+  --diagram-back: #64748B;
+  --diagram-prop: rgba(148, 163, 184, 0.28);
 }
 
 html[data-theme="light"] {
@@ -37,6 +41,10 @@ html[data-theme="light"] {
   --text-muted: #475569;
   --text-dim: #64748B;
   --shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+  --diagram-bg: #F1F5F9;
+  --diagram-fg: #1E293B;
+  --diagram-back: #94A3B8;
+  --diagram-prop: rgba(71, 85, 105, 0.22);
 }
 
 * { box-sizing: border-box; }
@@ -301,3 +309,34 @@ html[data-theme="light"] .code-box { background: #F1F5F9; }
 
 html.ios-standalone .topbar { padding-top: calc(12px + max(env(safe-area-inset-top, 0px), 56px)); }
 html.ios-standalone .bottom-bar { padding-bottom: calc(8px + max(env(safe-area-inset-bottom, 0px), 20px)); }
+
+.ex-thumb-btn {
+  width: 96px;
+  height: 64px;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--diagram-bg);
+  overflow: hidden;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.ex-thumb-btn:hover { border-color: var(--emerald); transform: translateY(-1px); }
+.ex-guide-panel {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.03);
+}
+html[data-theme="light"] .ex-guide-panel { background: rgba(15, 23, 42, 0.025); }
+.ex-guide-stage {
+  width: 100%;
+  max-width: 340px;
+  aspect-ratio: 200 / 130;
+  margin: 0 auto 8px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}

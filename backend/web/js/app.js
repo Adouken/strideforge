@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { renderHRSeriesSVG, renderHRZonesBarHTML, renderSplitsTableHTML } from "./charts.js";
+import { renderExerciseDiagramSVG } from "./exercise_diagrams.js";
 import {
   esc,
   fmtDate,
@@ -704,20 +705,56 @@ export async function openStrengthSessionModal(workoutId, initialEquipment = nul
         : `<span class="badge badge-muted">${ex.sets} × ${esc(ex.reps)}</span>`;
 
       const timerTarget = ex.hold_sec || ex.rest_sec || 45;
+      const thumbSvg = renderExerciseDiagramSVG(ex.exercise_id, {
+        equipmentMode: session.equipment_mode,
+        mode: "animate",
+        compact: true,
+      });
+      const fullSvg = renderExerciseDiagramSVG(ex.exercise_id, {
+        equipmentMode: session.equipment_mode,
+        mode: "animate",
+        compact: false,
+      });
+      const stepsHtml = (ex.steps || []).map((st) => `<li>${esc(st)}</li>`).join("");
+      const musclesHtml = (ex.target_muscles || [])
+        .map((m) => `<span class="badge badge-emerald">${esc(m)}</span>`)
+        .join("");
+      const videoUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(ex.video_query || `${ex.name} proper form tutorial`)}`;
+
       return `
         <div class="glass-card strength-ex-card" data-ex-idx="${exIdx}" style="padding:14px 16px;">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
-            <div>
-              <div style="font-weight:700;font-size:14px;">${exIdx + 1}. ${esc(ex.name)}</div>
-              <div class="row-sub">${esc(ex.muscle_group)} · Target ${ex.sets} × ${esc(ex.reps)}</div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:220px;">
+              <button type="button" class="ex-thumb-btn" data-ex-idx="${exIdx}" title="Tap to expand form guide">
+                ${thumbSvg}
+              </button>
+              <div style="min-width:0;">
+                <div style="font-weight:700;font-size:14px;">${exIdx + 1}. ${esc(ex.name)}</div>
+                <div class="row-sub">${esc(ex.muscle_group)} · Target ${ex.sets} × ${esc(ex.reps)}</div>
+                <p class="muted" style="font-size:12px;margin:4px 0 0;">${esc(ex.cues)}</p>
+              </div>
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
               ${histBadge}
+              <button type="button" class="btn btn-sm btn-toggle-guide" data-ex-idx="${exIdx}">👁 Form Guide</button>
               <button type="button" class="btn btn-sm btn-start-timer" data-sec="${timerTarget}">⏱ ${timerTarget}s</button>
             </div>
           </div>
-          <p class="muted" style="font-size:12px;margin:6px 0 8px;">${esc(ex.cues)}</p>
-          <div class="sets-box">${initialSets.map((s, sIdx) => renderSetRow(exIdx, sIdx, ex, s)).join("")}</div>
+          <div class="ex-guide-panel hidden" data-guide-idx="${exIdx}">
+            <div class="ex-guide-stage" data-stage-idx="${exIdx}">${fullSvg}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <div class="weekday-chips">
+                <button type="button" class="chip-toggle btn-diag-mode active" data-ex-idx="${exIdx}" data-mode="animate">▶ Animate</button>
+                <button type="button" class="chip-toggle btn-diag-mode" data-ex-idx="${exIdx}" data-mode="start">1 · Start</button>
+                <button type="button" class="chip-toggle btn-diag-mode" data-ex-idx="${exIdx}" data-mode="end">2 · Peak</button>
+              </div>
+              <a class="btn btn-sm btn-indigo" href="${esc(videoUrl)}" target="_blank" rel="noopener noreferrer">▶ Watch Video Demo</a>
+            </div>
+            ${musclesHtml ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${musclesHtml}</div>` : ""}
+            ${stepsHtml ? `<ol style="margin:0 0 8px 18px;padding:0;font-size:12px;line-height:1.5;">${stepsHtml}</ol>` : ""}
+            ${ex.common_mistake ? `<div style="font-size:12px;color:var(--amber);background:var(--amber-soft);padding:7px 10px;border-radius:8px;">⚠ <b>Watch out for:</b> ${esc(ex.common_mistake)}</div>` : ""}
+          </div>
+          <div class="sets-box" style="margin-top:8px;">${initialSets.map((s, sIdx) => renderSetRow(exIdx, sIdx, ex, s)).join("")}</div>
           <button type="button" class="btn btn-sm btn-add-set" data-ex-idx="${exIdx}" style="margin-top:8px;">+ Add Set</button>
         </div>
       `;
@@ -817,6 +854,38 @@ export async function openStrengthSessionModal(workoutId, initialEquipment = nul
 
       box.querySelectorAll(".btn-eq-mode").forEach((b) => {
         b.addEventListener("click", () => openStrengthSessionModal(workoutId, b.dataset.eq));
+      });
+
+      const toggleGuide = (exIdx) => {
+        const panel = box.querySelector(`.ex-guide-panel[data-guide-idx="${exIdx}"]`);
+        const btn = box.querySelector(`.btn-toggle-guide[data-ex-idx="${exIdx}"]`);
+        if (!panel) return;
+        const isHidden = panel.classList.toggle("hidden");
+        if (btn) btn.textContent = isHidden ? "👁 Form Guide" : "Hide Guide";
+      };
+
+      box.querySelectorAll(".ex-thumb-btn, .btn-toggle-guide").forEach((el) => {
+        el.addEventListener("click", () => toggleGuide(Number(el.dataset.exIdx)));
+      });
+
+      box.querySelectorAll(".btn-diag-mode").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const exIdx = Number(btn.dataset.exIdx);
+          const mode = btn.dataset.mode || "animate";
+          const ex = session.exercises[exIdx];
+          if (!ex) return;
+          box.querySelectorAll(`.btn-diag-mode[data-ex-idx="${exIdx}"]`).forEach((b) => {
+            b.classList.toggle("active", b === btn);
+          });
+          const stage = box.querySelector(`.ex-guide-stage[data-stage-idx="${exIdx}"]`);
+          if (stage) {
+            stage.innerHTML = renderExerciseDiagramSVG(ex.exercise_id, {
+              equipmentMode: session.equipment_mode,
+              mode,
+              compact: false,
+            });
+          }
+        });
       });
 
       box.querySelectorAll(".btn-add-set").forEach((b) => {
