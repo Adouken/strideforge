@@ -1,4 +1,4 @@
-const CACHE_NAME = "strideforge-shell-v1";
+const CACHE_NAME = "strideforge-shell-v2";
 const SHELL_ASSETS = [
   "/",
   "/styles.css",
@@ -11,6 +11,7 @@ const SHELL_ASSETS = [
   "/js/api.js",
   "/js/format.js",
   "/js/charts.js",
+  "/js/exercise_diagrams.js",
 ];
 
 self.addEventListener("install", (event) => {

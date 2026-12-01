@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
+import re
 import sqlite3
 
 from app.crypto import is_encrypted_raw
@@ -120,3 +122,50 @@ def test_strength_session_api_equipment_switch_encryption_and_history(client, au
         r_rows = db.query(DailyReadiness).all()
         assert isinstance(r_rows, list)
     assert wk2_strength["id"] != wk1_strength["id"]
+
+
+def test_all_35_exercises_have_form_guides_video_queries_and_svg_diagrams(client, auth_headers):
+    diag_path = Path(__file__).resolve().parents[1] / "web" / "js" / "exercise_diagrams.js"
+    diag_text = diag_path.read_text(encoding="utf-8")
+    diagram_keys = set(re.findall(r"^\s{2}([a-z0-9_]+):\s*\{", diag_text, flags=re.MULTILINE))
+
+    seen_ids: set[str] = set()
+    for eq in ("bodyweight", "dumbbells", "gym"):
+        for idx, tpl in enumerate(STRENGTH_TEMPLATES, start=1):
+            spec = build_strength_or_mobility_spec("strength", idx, "build", eq, tpl["key"])
+            for ex in spec["exercises"]:
+                seen_ids.add(ex["exercise_id"])
+                assert len(ex["steps"]) >= 3, f"Missing steps for {ex['exercise_id']} ({eq})"
+                assert ex["common_mistake"].strip(), f"Missing common_mistake for {ex['exercise_id']}"
+                assert len(ex["target_muscles"]) >= 2, f"Missing target_muscles for {ex['exercise_id']}"
+                assert ex["name"] in ex["video_query"], f"video_query mismatch for {ex['exercise_id']} ({eq})"
+        for idx, tpl in enumerate(MOBILITY_TEMPLATES, start=1):
+            mspec = build_strength_or_mobility_spec("mobility", idx, "build", eq, tpl["key"])
+            for ex in mspec["exercises"]:
+                seen_ids.add(ex["exercise_id"])
+                assert len(ex["steps"]) >= 3, f"Missing steps for {ex['exercise_id']} ({eq})"
+                assert ex["common_mistake"].strip(), f"Missing common_mistake for {ex['exercise_id']}"
+                assert len(ex["target_muscles"]) >= 2, f"Missing target_muscles for {ex['exercise_id']}"
+                assert ex["name"] in ex["video_query"], f"video_query mismatch for {ex['exercise_id']} ({eq})"
+
+    assert len(seen_ids) == 35
+    missing_diagrams = seen_ids - diagram_keys
+    assert not missing_diagrams, f"Missing SVG diagrams for: {sorted(missing_diagrams)}"
+
+    # Verify session endpoint returns enriched guide fields dynamically
+    monday = (date.today() - timedelta(days=date.today().weekday())).isoformat()
+    created = client.post(
+        "/api/v1/plans",
+        headers=auth_headers,
+        json={"plan_type": "race_5k", "start_date": monday, "include_strength": True, "include_mobility": True},
+    )
+    assert created.status_code == 201
+    wo_str = next(w for wk in created.json()["weeks"] for w in wk["workouts"] if w["category"] == "strength")
+    sess_bw = client.get(f"/api/v1/workouts/{wo_str['id']}/session?equipment=bodyweight", headers=auth_headers).json()
+    sess_db = client.get(f"/api/v1/workouts/{wo_str['id']}/session?equipment=dumbbells", headers=auth_headers).json()
+    ex_bw = sess_bw["exercises"][0]
+    ex_db = sess_db["exercises"][0]
+    assert len(ex_bw["steps"]) >= 3
+    assert ex_bw["common_mistake"]
+    assert ex_bw["target_muscles"]
+    assert ex_bw["video_query"] != ex_db["video_query"]
