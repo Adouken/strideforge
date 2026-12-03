@@ -13,69 +13,6 @@ import {
   workoutBadge,
 } from "../format.js";
 
-function openRescheduleModal(wo, ctx) {
-  ctx.openModal(
-    `Move / Manage · ${wo.title}`,
-    `
-    <form id="resched-form" class="stack-form">
-      <div class="muted" style="font-size:13px;">Currently scheduled on <b>${fmtDate(wo.scheduled_date)}</b></div>
-      <label class="field">
-        <span>Move or Swap to Date</span>
-        <input type="date" name="target_date" value="${esc(wo.scheduled_date)}" required />
-      </label>
-      <label class="field-check">
-        <input type="checkbox" name="allow_swap" checked />
-        <span>Swap cleanly if another run already sits on that date</span>
-      </label>
-      <button type="submit" class="btn btn-primary btn-full">Move / Swap Workout</button>
-    </form>
-    <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button class="btn btn-sm" id="btn-wo-complete">✓ Mark Completed</button>
-      <button class="btn btn-sm" id="btn-wo-shift">➡ Shift Tomorrow</button>
-      <button class="btn btn-sm" id="btn-wo-rebalance">⚖ Missed &amp; Rebalance Week</button>
-      <button class="btn btn-danger btn-sm" id="btn-wo-skip">✕ Skip</button>
-    </div>
-    `,
-    (box) => {
-      box.querySelector("#resched-form").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        try {
-          const res = await api.rescheduleWorkout(wo.id, {
-            target_date: fd.get("target_date"),
-            allow_swap: fd.get("allow_swap") === "on",
-          });
-          ctx.closeModal();
-          if (res.warnings?.length) {
-            ctx.showToast(res.warnings[0]);
-          } else {
-            ctx.showToast("Workout moved");
-          }
-          await ctx.refreshDashboard();
-        } catch (err) {
-          ctx.showToast(err.message);
-        }
-      });
-
-      const runAction = async (act) => {
-        try {
-          await api.setWorkoutStatus(wo.id, act);
-          ctx.closeModal();
-          ctx.showToast(`Workout updated (${act})`);
-          await ctx.refreshDashboard();
-        } catch (err) {
-          ctx.showToast(err.message);
-        }
-      };
-      box.querySelector("#btn-wo-complete").addEventListener("click", () => runAction("complete"));
-      box.querySelector("#btn-wo-shift").addEventListener("click", () => runAction("shift_tomorrow"));
-      box.querySelector("#btn-wo-rebalance").addEventListener("click", () => runAction("rebalance_week"));
-      box.querySelector("#btn-wo-skip").addEventListener("click", () => runAction("skip"));
-    }
-  );
-}
-
 function openReconfigureModal(plan, ctx) {
   const chosenDays = new Set(plan.available_weekdays || [0, 1, 3, 5, 6]);
   ctx.openModal(
@@ -311,7 +248,7 @@ export function renderPlan(root, dash, ctx) {
                 ${wo.matched_activity_id ? `<button class="btn btn-primary btn-sm btn-wo-metrics" data-act-id="${esc(wo.matched_activity_id)}">📊 Metrics</button>` : ""}
                 ${isRun ? `<button class="btn btn-sm btn-watch" data-id="${esc(wo.id)}">⌚</button>` : ""}
                 ${wo.category === "strength" || wo.category === "mobility" ? `<button class="btn btn-primary btn-sm btn-strength-studio" data-id="${esc(wo.id)}">${wo.category === "strength" ? "🏋️ Workout" : "🧘 Flow"}</button>` : ""}
-                <button class="btn btn-sm btn-move" data-id="${esc(wo.id)}">Adjust</button>
+                <button class="btn btn-sm btn-move" data-id="${esc(wo.id)}">📅 Move</button>
               </div>
             </div>
           `;
@@ -397,6 +334,6 @@ export function renderPlan(root, dash, ctx) {
     b.addEventListener("click", () => ctx.openStrengthSessionModal(b.dataset.id));
   });
   root.querySelectorAll(".btn-move").forEach((b) => {
-    b.addEventListener("click", () => openRescheduleModal(allWorkouts.get(b.dataset.id), ctx));
+    b.addEventListener("click", () => ctx.openRescheduleWorkoutModal(allWorkouts.get(b.dataset.id) || b.dataset.id));
   });
 }

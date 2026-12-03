@@ -14,7 +14,15 @@ from ..database import get_db
 from ..engines.adaptation import evaluate_adaptations
 from ..engines.baseline import assess_baseline
 from ..engines.intervals_icu import push_planned_workouts_to_intervals
-from ..engines.plan_adjuster import apply_life_event, handle_workout_status, reconfigure_plan, reschedule_workout
+from ..engines.plan_adjuster import (
+    apply_life_event,
+    apply_reschedule_plan,
+    build_reschedule_options,
+    handle_workout_status,
+    plan_reschedule,
+    reconfigure_plan,
+    reschedule_workout,
+)
 from ..engines.plan_generator import PLAN_TYPE_SPECS, compute_goal_summary, generate_plan_bundle
 from ..engines.readiness import compute_activity_load, recalculate_readiness_series
 from ..engines.strength_library import (
@@ -175,6 +183,50 @@ async def update_plan(plan_id: str, payload: PlanReconfigureRequest, db: Session
     return serialize_plan(db, plan)
 
 
+def _validate_reschedule_payload(payload: WorkoutRescheduleRequest) -> str:
+    mode = payload.mode or ("swap" if payload.allow_swap else "stack")
+    if mode != "auto_shuffle":
+        if not payload.target_date:
+            raise HTTPException(status_code=400, detail="target_date is required unless mode='auto_shuffle'")
+        try:
+            date.fromisoformat(payload.target_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid ISO target_date") from exc
+    return mode
+
+
+@router.get("/workouts/{workout_id}/reschedule-options")
+def get_workout_reschedule_options(
+    workout_id: str,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    wo = db.get(PlannedWorkout, workout_id)
+    if not wo:
+        raise HTTPException(status_code=404, detail="Workout not found")
+    profile = get_profile(db)
+    return build_reschedule_options(db, wo, profile)
+
+
+@router.post("/workouts/{workout_id}/reschedule/preview")
+def preview_reschedule_workout_endpoint(
+    workout_id: str,
+    payload: WorkoutRescheduleRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    wo = db.get(PlannedWorkout, workout_id)
+    if not wo:
+        raise HTTPException(status_code=404, detail="Workout not found")
+    mode = _validate_reschedule_payload(payload)
+    return plan_reschedule(
+        db,
+        wo,
+        target_date=payload.target_date,
+        mode=mode,
+        full_week_action=payload.full_week_action,
+        include_companion_sessions=payload.include_companion_sessions,
+    )
+
+
 @router.post("/workouts/{workout_id}/reschedule")
 async def reschedule_workout_endpoint(
     workout_id: str,
@@ -184,19 +236,27 @@ async def reschedule_workout_endpoint(
     wo = db.get(PlannedWorkout, workout_id)
     if not wo:
         raise HTTPException(status_code=404, detail="Workout not found")
-    try:
-        date.fromisoformat(payload.target_date)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid ISO target_date") from exc
+    mode = _validate_reschedule_payload(payload)
 
-    res = reschedule_workout(db, wo, payload.target_date, allow_swap=payload.allow_swap)
-    db.commit()
-    profile = get_profile(db)
-    if profile.intervals_auto_sync and profile.intervals_api_key:
-        try:
-            await push_planned_workouts_to_intervals(db, profile)
-        except Exception:
-            pass
+    res = apply_reschedule_plan(
+        db,
+        wo,
+        target_date=payload.target_date,
+        mode=mode,
+        full_week_action=payload.full_week_action,
+        include_companion_sessions=payload.include_companion_sessions,
+    )
+    intervals_synced = False
+    if res.get("applied"):
+        db.commit()
+        profile = get_profile(db)
+        if profile.intervals_auto_sync and profile.intervals_api_key:
+            try:
+                await push_planned_workouts_to_intervals(db, profile)
+                intervals_synced = True
+            except Exception:
+                intervals_synced = False
+    res["intervals_synced"] = intervals_synced
     return res
 
 
