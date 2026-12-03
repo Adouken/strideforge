@@ -81,8 +81,11 @@ class PlanReconfigureRequest(BaseModel):
 
 
 class WorkoutRescheduleRequest(BaseModel):
-    target_date: str
+    target_date: Optional[str] = None
     allow_swap: bool = True
+    mode: Optional[Literal["smart_busy", "swap", "stack", "auto_shuffle"]] = None
+    full_week_action: Literal["ask", "drop_easy", "stack"] = "ask"
+    include_companion_sessions: bool = False
 
 
 class WorkoutStatusRequest(BaseModel):

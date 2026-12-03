@@ -51,6 +51,8 @@ export const api = {
   createPlan: (body) => request("/api/v1/plans", { method: "POST", body }),
   updatePlan: (id, body) => request(`/api/v1/plans/${id}`, { method: "PATCH", body }),
 
+  getRescheduleOptions: (id) => request(`/api/v1/workouts/${id}/reschedule-options`),
+  previewRescheduleWorkout: (id, body) => request(`/api/v1/workouts/${id}/reschedule/preview`, { method: "POST", body }),
   rescheduleWorkout: (id, body) => request(`/api/v1/workouts/${id}/reschedule`, { method: "POST", body }),
   setWorkoutStatus: (id, action) => request(`/api/v1/workouts/${id}/status`, { method: "POST", body: { action } }),
   toggleTreadmill: (id, treadmill_mode) => request(`/api/v1/workouts/${id}/treadmill`, { method: "PATCH", body: { treadmill_mode } }),

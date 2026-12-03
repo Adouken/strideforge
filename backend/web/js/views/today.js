@@ -105,6 +105,7 @@ export function renderToday(root, dash, ctx) {
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             ${focusWo.matched_activity_id ? `<button class="btn btn-primary btn-sm" id="btn-hero-metrics">📊 View Run Metrics</button>` : `<button class="btn btn-primary btn-sm" id="btn-hero-log">✓ Log &amp; Complete</button>`}
+            ${focusWo.status === "scheduled" ? `<button class="btn btn-sm" id="btn-hero-reschedule">📅 Reschedule / Busy</button>` : ""}
             <button class="btn btn-sm" id="btn-hero-watch">⌚ Watch Card</button>
             <a class="btn btn-sm" href="/api/v1/workouts/${esc(focusWo.id)}/export.fit" download>⬇ .FIT</a>
             <button class="btn btn-sm" id="btn-hero-treadmill">${focusWo.treadmill_mode ? "🏃 Outdoor Mode" : "🎚 Treadmill Mode"}</button>
@@ -153,6 +154,7 @@ export function renderToday(root, dash, ctx) {
           </div>
           <div class="row-right">
             ${w.category === "strength" || w.category === "mobility" ? `<button class="btn btn-primary btn-sm btn-open-strength" data-id="${esc(w.id)}">${w.status === "completed" ? "Edit Log" : "Start / Log"}</button>` : ""}
+            ${w.status === "scheduled" ? `<button class="btn btn-sm btn-resched-extra" data-id="${esc(w.id)}">📅 Move</button>` : ""}
             <button class="btn btn-sm btn-complete-extra" data-id="${esc(w.id)}">${w.status === "completed" ? "✓ Done" : "Mark Done"}</button>
           </div>
         </div>
@@ -357,6 +359,7 @@ export function renderToday(root, dash, ctx) {
   if (focusWo) {
     root.querySelector("#btn-hero-metrics")?.addEventListener("click", () => ctx.openActivityDetailModal(focusWo.matched_activity_id));
     root.querySelector("#btn-hero-log")?.addEventListener("click", () => ctx.openLogWorkoutModal(focusWo));
+    root.querySelector("#btn-hero-reschedule")?.addEventListener("click", () => ctx.openRescheduleWorkoutModal(focusWo));
     root.querySelector("#btn-hero-watch")?.addEventListener("click", () => ctx.openWatchCardModal(focusWo.id));
     root.querySelector("#btn-hero-treadmill")?.addEventListener("click", async () => {
       await api.toggleTreadmill(focusWo.id, !focusWo.treadmill_mode);
@@ -403,6 +406,10 @@ export function renderToday(root, dash, ctx) {
 
   root.querySelectorAll(".btn-open-strength").forEach((btn) => {
     btn.addEventListener("click", () => ctx.openStrengthSessionModal(btn.dataset.id));
+  });
+
+  root.querySelectorAll(".btn-resched-extra").forEach((btn) => {
+    btn.addEventListener("click", () => ctx.openRescheduleWorkoutModal(btn.dataset.id));
   });
 
   root.querySelectorAll(".btn-complete-extra").forEach((btn) => {

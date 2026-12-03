@@ -14,6 +14,7 @@ import {
   sportIcon,
   state,
   todayISO,
+  workoutBadge,
 } from "./format.js";
 import { renderToday } from "./views/today.js";
 import { renderPlan } from "./views/plan.js";
@@ -159,6 +160,7 @@ async function renderCurrentTab() {
     openStrengthSessionModal,
     openHealthCheckinModal,
     openActivityDetailModal,
+    openRescheduleWorkoutModal,
   };
   if (currentTab === "today") return renderToday(root, dash, ctx);
   if (currentTab === "plan") return renderPlan(root, dash, ctx);
@@ -1291,6 +1293,443 @@ export async function openPlanWizardModal() {
         } catch (err) {
           showToast(err.message);
         }
+      });
+    }
+  );
+}
+
+export async function openRescheduleWorkoutModal(workoutOrId) {
+  const workoutId = typeof workoutOrId === "string" ? workoutOrId : workoutOrId?.id;
+  if (!workoutId) return;
+
+  openModal(
+    "Reschedule / Busy Day",
+    `<div class="muted" style="font-size:13px;">Checking open days &amp; hard-day spacing…</div>`
+  );
+
+  let opts;
+  try {
+    opts = await api.getRescheduleOptions(workoutId);
+  } catch (err) {
+    closeModal();
+    showToast(err.message || "Could not load reschedule options");
+    return;
+  }
+
+  const wo = opts.workout;
+  const badge = workoutBadge(wo.workout_type, wo.category);
+  const autoRec = opts.recommended_auto_shuffle;
+  const companions = opts.companion_sessions || [];
+
+  let mode = "smart_busy";
+  let selectedDate = autoRec?.target_date || "";
+  let fullWeekAction = "ask";
+  let includeCompanions = false;
+  let weekTab =
+    selectedDate && opts.next_week?.days?.some((d) => d.date === selectedDate) ? "next" : "this";
+  let currentPreview = null;
+  let previewReqSeq = 0;
+
+  const statusTagLabel = (tag) => {
+    const m = {
+      current: "Busy",
+      free: "Free",
+      easy: "Easy",
+      quality: "Hard",
+      long: "Long",
+      race: "Race",
+      completed: "Done",
+      strength_only: "Str/Mob",
+    };
+    return m[tag] || tag;
+  };
+
+  const statusTileCls = (tag) => {
+    if (tag === "current") return "is-current";
+    if (tag === "completed") return "is-completed";
+    if (tag === "quality" || tag === "long" || tag === "race") return "is-hard";
+    if (tag === "easy") return "is-easy";
+    return "is-free";
+  };
+
+  const moveActionBadge = (action) => {
+    const m = {
+      move: { cls: "badge-emerald", label: "Move" },
+      cascade: { cls: "badge-indigo", label: "Shifted" },
+      swap: { cls: "badge-amber", label: "Swap" },
+      companion_move: { cls: "badge-teal", label: "Also Moving" },
+      drop_easy: { cls: "badge-coral", label: "Drop Easy" },
+    };
+    return m[action] || { cls: "badge-muted", label: action };
+  };
+
+  const renderGridHTML = (box) => {
+    const gridWrap = box.querySelector("#resched-grid-wrap");
+    if (!gridWrap) return;
+    if (weekTab === "custom") {
+      gridWrap.innerHTML = `
+        <label class="field">
+          <span>Custom Target Date</span>
+          <input type="date" id="resched-custom-date" value="${esc(selectedDate || wo.scheduled_date)}" />
+        </label>
+      `;
+      gridWrap.querySelector("#resched-custom-date")?.addEventListener("change", (e) => {
+        selectedDate = e.target.value;
+        fullWeekAction = "ask";
+        loadPreview(box);
+      });
+      return;
+    }
+
+    const wkObj = weekTab === "next" ? opts.next_week : opts.this_week;
+    const tilesHtml = (wkObj?.days || [])
+      .map((day) => {
+        const primaryRun = (day.workouts || []).find((w) => w.category === "run" || w.category === "race");
+        const hasStr = (day.workouts || []).some((w) => w.category === "strength" || w.category === "mobility");
+        const subTxt = primaryRun
+          ? fmtDist(primaryRun.planned_distance_km)
+          : hasStr
+            ? "Str"
+            : "Rest";
+        const clsList = [
+          "resched-day-tile",
+          statusTileCls(day.status_tag),
+          day.is_past && !day.is_current ? "is-past" : "",
+          day.date === selectedDate ? "is-selected" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const showWarnDot =
+          mode === "smart_busy" &&
+          !day.is_current &&
+          (day.smart_busy_warning || day.smart_busy_requires_resolution);
+
+        return `
+          <button type="button" class="${clsList}" data-date="${esc(day.date)}" ${day.is_current ? "disabled" : ""}>
+            ${showWarnDot ? `<span class="resched-warn-dot" title="Adjacent intensity or full-week conflict">⚠</span>` : ""}
+            <span class="resched-day-dow">${esc(day.dow)}${day.is_today ? "·" : ""}</span>
+            <span class="resched-day-dom num">${day.dom}</span>
+            <span class="resched-day-tag">${esc(statusTagLabel(day.status_tag))}</span>
+            <span class="resched-day-sub num">${esc(subTxt)}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    gridWrap.innerHTML = `
+      <div class="row-sub" style="justify-content:space-between;margin-bottom:6px;">
+        <span>${wkObj?.week_number ? `Week ${wkObj.week_number}` : ""}${wkObj?.phase ? ` · ${esc(wkObj.phase.toUpperCase())}` : ""}</span>
+        ${wkObj?.target_volume_km !== null && wkObj?.target_volume_km !== undefined ? `<span class="num">Plan Vol ${fmtDist(wkObj.target_volume_km)}</span>` : ""}
+      </div>
+      <div class="resched-week-grid">${tilesHtml}</div>
+    `;
+
+    gridWrap.querySelectorAll(".resched-day-tile:not(:disabled)").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedDate = btn.dataset.date;
+        fullWeekAction = "ask";
+        renderGridHTML(box);
+        loadPreview(box);
+      });
+    });
+  };
+
+  const renderPreviewBox = (box, preview, errMsg = "") => {
+    const prevBox = box.querySelector("#resched-preview-box");
+    const confirmBtn = box.querySelector("#resched-confirm-btn");
+    if (!prevBox || !confirmBtn) return;
+
+    if (errMsg) {
+      prevBox.innerHTML = `<div class="coral" style="font-size:12px;">${esc(errMsg)}</div>`;
+      confirmBtn.disabled = true;
+      return;
+    }
+
+    if (!preview) {
+      prevBox.innerHTML = `<div class="muted" style="font-size:12px;">Tap any day above to preview your updated week — or tap <b>Auto-Shuffle Week</b>.</div>`;
+      confirmBtn.disabled = true;
+      return;
+    }
+
+    const movesHtml = (preview.moves || [])
+      .map((mv) => {
+        const b = moveActionBadge(mv.action);
+        const destTxt = mv.to_date ? fmtDate(mv.to_date) : "Skipped";
+        return `
+          <div class="resched-move-row">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+              <span class="badge ${b.cls}">${esc(b.label)}</span>
+              <span style="font-weight:600;">${esc(mv.title)}</span>
+              ${mv.planned_distance_km > 0 ? `<span class="muted num">${fmtDist(mv.planned_distance_km)}</span>` : ""}
+            </div>
+            <div class="num muted">${esc(fmtDate(mv.from_date))} → <b style="color:var(--text);">${esc(destTxt)}</b></div>
+          </div>
+        `;
+      })
+      .join("");
+
+    const warnsHtml = (preview.warnings || [])
+      .map((w) => `<div class="resched-warn-banner">⚠ ${esc(w)}</div>`)
+      .join("");
+
+    let resolveHtml = "";
+    if (preview.requires_resolution) {
+      const cand = preview.candidate_drop_workout;
+      const optsList = preview.resolution_options || [];
+      resolveHtml = `
+        <div class="resched-warn-banner">⚠ ${esc(preview.summary)}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${
+            optsList.includes("drop_easy") && cand
+              ? `<button type="button" class="btn btn-sm resched-resolve-btn" data-resolve="drop_easy">Drop ${esc(cand.title)} (${fmtDist(cand.planned_distance_km)} · ${esc(fmtDate(cand.scheduled_date))})</button>`
+              : ""
+          }
+          ${
+            optsList.includes("stack")
+              ? `<button type="button" class="btn btn-sm resched-resolve-btn" data-resolve="stack">Stack both runs on ${esc(fmtDate(preview.target_date))}</button>`
+              : ""
+          }
+        </div>
+      `;
+    }
+
+    const freeLine =
+      !preview.requires_resolution && preview.busy_day_kept_free
+        ? `<div class="emerald" style="font-size:12px;font-weight:700;">✓ ${esc(fmtDate(wo.scheduled_date))} stays completely free</div>`
+        : "";
+
+    prevBox.innerHTML = `
+      <div class="kpi-label">Before → After Preview</div>
+      ${freeLine}
+      ${movesHtml || (!preview.requires_resolution ? `<div class="muted" style="font-size:12px;">${esc(preview.summary)}</div>` : "")}
+      ${warnsHtml}
+      ${resolveHtml}
+    `;
+
+    prevBox.querySelectorAll(".resched-resolve-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        fullWeekAction = btn.dataset.resolve || "stack";
+        loadPreview(box);
+      });
+    });
+
+    const canConfirm = !preview.requires_resolution && (preview.moves || []).length > 0;
+    confirmBtn.disabled = !canConfirm;
+  };
+
+  const loadPreview = async (box) => {
+    if (!selectedDate) {
+      currentPreview = null;
+      renderPreviewBox(box, null);
+      return;
+    }
+    const seq = ++previewReqSeq;
+    const prevBox = box.querySelector("#resched-preview-box");
+    const confirmBtn = box.querySelector("#resched-confirm-btn");
+    if (prevBox) prevBox.innerHTML = `<div class="muted" style="font-size:12px;">Updating preview…</div>`;
+    if (confirmBtn) confirmBtn.disabled = true;
+
+    try {
+      const res = await api.previewRescheduleWorkout(wo.id, {
+        target_date: selectedDate,
+        mode,
+        full_week_action: fullWeekAction,
+        include_companion_sessions: includeCompanions,
+      });
+      if (seq !== previewReqSeq) return;
+      currentPreview = res;
+      renderPreviewBox(box, res);
+    } catch (err) {
+      if (seq !== previewReqSeq) return;
+      currentPreview = null;
+      renderPreviewBox(box, null, err.message || "Preview failed");
+    }
+  };
+
+  const autoBannerHtml =
+    autoRec && (autoRec.moves?.length || autoRec.requires_resolution)
+      ? `
+        <div class="resched-auto-banner">
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:12px;font-weight:800;color:var(--indigo);">⚡ Smart Busy-Day Suggestion</div>
+            <div style="font-size:12px;margin-top:2px;">${esc(autoRec.summary)}</div>
+          </div>
+          <button type="button" class="btn btn-indigo btn-sm" id="resched-auto-btn">⚡ Auto-Shuffle Week</button>
+        </div>
+      `
+      : "";
+
+  const companionHtml = companions.length
+    ? `
+      <label class="field-check">
+        <input type="checkbox" id="resched-companions-chk" />
+        <span>Also move ${esc(companions.map((c) => c.title).join(" & "))} off ${esc(fmtDate(wo.scheduled_date))}</span>
+      </label>
+    `
+    : "";
+
+  const secondaryBtnsHtml =
+    wo.status === "scheduled"
+      ? `
+        <button type="button" class="btn btn-sm resched-status-btn" data-act="complete">✓ Mark Completed</button>
+        <button type="button" class="btn btn-sm resched-status-btn" data-act="rebalance_week">⚖ Missed &amp; Rebalance</button>
+        <button type="button" class="btn btn-danger btn-sm resched-status-btn" data-act="skip">✕ Skip</button>
+      `
+      : `
+        <button type="button" class="btn btn-sm resched-status-btn" data-act="scheduled">↺ Restore Scheduled</button>
+        ${wo.status !== "completed" ? `<button type="button" class="btn btn-sm resched-status-btn" data-act="complete">✓ Mark Completed</button>` : ""}
+      `;
+
+  openModal(
+    `Reschedule / Busy · ${wo.title}`,
+    `
+    <div class="stack-form">
+      <div class="resched-head">
+        <div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="badge ${badge.cls}">${esc(badge.label)}</span>
+            <span style="font-weight:700;font-size:14px;">${esc(wo.title)}</span>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:4px;">
+            Currently <b>${esc(fmtDate(wo.scheduled_date))}</b>
+            ${wo.planned_distance_km > 0 ? ` · <span class="num">${fmtDist(wo.planned_distance_km)}</span>` : ` · <span class="num">${wo.planned_duration_min} min</span>`}
+          </div>
+        </div>
+        ${opts.intervals_auto_sync ? `<span class="badge badge-indigo">⌚ Watch Auto-Sync</span>` : ""}
+      </div>
+
+      ${autoBannerHtml}
+
+      <div class="resched-mode-bar">
+        <button type="button" class="resched-seg-btn active" data-mode="smart_busy">🚫 Busy Day (Keep Free)</button>
+        <button type="button" class="resched-seg-btn" data-mode="swap">⇄ Swap Two Days</button>
+      </div>
+
+      <div class="resched-week-tabs">
+        <button type="button" class="resched-seg-btn ${weekTab === "this" ? "active" : ""}" data-wtab="this">
+          This Week${opts.this_week?.week_number ? ` (Wk ${opts.this_week.week_number})` : ""}
+        </button>
+        <button type="button" class="resched-seg-btn ${weekTab === "next" ? "active" : ""}" data-wtab="next">
+          Next Week${opts.next_week?.week_number ? ` (Wk ${opts.next_week.week_number})` : ""}
+        </button>
+        <button type="button" class="resched-seg-btn ${weekTab === "custom" ? "active" : ""}" data-wtab="custom">Custom Date</button>
+      </div>
+
+      <div id="resched-grid-wrap"></div>
+      ${companionHtml}
+
+      <div id="resched-preview-box" class="resched-preview-box">
+        <div class="muted" style="font-size:12px;">Loading preview…</div>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-full" id="resched-confirm-btn" disabled>Confirm Reschedule</button>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:2px 0;" />
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${secondaryBtnsHtml}
+      </div>
+    </div>
+    `,
+    (box) => {
+      renderGridHTML(box);
+      if (selectedDate) loadPreview(box);
+      else renderPreviewBox(box, null);
+
+      box.querySelector("#resched-auto-btn")?.addEventListener("click", async (e) => {
+        if (autoRec?.requires_resolution) {
+          mode = "smart_busy";
+          selectedDate = autoRec.target_date;
+          fullWeekAction = "ask";
+          weekTab = opts.next_week?.days?.some((d) => d.date === selectedDate) ? "next" : "this";
+          box.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+          box.querySelectorAll("[data-wtab]").forEach((b) => b.classList.toggle("active", b.dataset.wtab === weekTab));
+          renderGridHTML(box);
+          loadPreview(box);
+          return;
+        }
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "Shuffling…";
+        try {
+          const res = await api.rescheduleWorkout(wo.id, {
+            mode: "auto_shuffle",
+            include_companion_sessions: includeCompanions,
+          });
+          closeModal();
+          const watchNote = res.intervals_synced ? " · Synced to Watch" : "";
+          showToast(`${res.summary || "Week auto-shuffled"}${watchNote}`);
+          await refreshDashboard();
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "⚡ Auto-Shuffle Week";
+          showToast(err.message || "Auto-shuffle failed");
+        }
+      });
+
+      box.querySelectorAll("[data-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          mode = btn.dataset.mode || "smart_busy";
+          fullWeekAction = "ask";
+          box.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("active", b === btn));
+          renderGridHTML(box);
+          if (selectedDate) loadPreview(box);
+        });
+      });
+
+      box.querySelectorAll("[data-wtab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          weekTab = btn.dataset.wtab || "this";
+          box.querySelectorAll("[data-wtab]").forEach((b) => b.classList.toggle("active", b === btn));
+          renderGridHTML(box);
+        });
+      });
+
+      box.querySelector("#resched-companions-chk")?.addEventListener("change", (e) => {
+        includeCompanions = Boolean(e.target.checked);
+        if (selectedDate) loadPreview(box);
+      });
+
+      box.querySelector("#resched-confirm-btn").addEventListener("click", async (e) => {
+        if (!selectedDate) return;
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "Applying…";
+        try {
+          const res = await api.rescheduleWorkout(wo.id, {
+            target_date: selectedDate,
+            mode,
+            full_week_action: fullWeekAction,
+            include_companion_sessions: includeCompanions,
+          });
+          if (res.requires_resolution) {
+            currentPreview = res;
+            renderPreviewBox(box, res);
+            btn.textContent = "Confirm Reschedule";
+            return;
+          }
+          closeModal();
+          const watchNote = res.intervals_synced ? " · Synced to Watch" : "";
+          showToast(`${res.summary || currentPreview?.summary || "Workout rescheduled"}${watchNote}`);
+          await refreshDashboard();
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "Confirm Reschedule";
+          showToast(err.message || "Could not reschedule");
+        }
+      });
+
+      box.querySelectorAll(".resched-status-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const act = btn.dataset.act;
+          try {
+            await api.setWorkoutStatus(wo.id, act);
+            closeModal();
+            showToast(`Workout updated (${act})`);
+            await refreshDashboard();
+          } catch (err) {
+            showToast(err.message || "Update failed");
+          }
+        });
       });
     }
   );
